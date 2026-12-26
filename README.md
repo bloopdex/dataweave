@@ -46,7 +46,8 @@ What it is not: an ETL platform, a replication tool, or a schema migrator. See
 
 **Status:** 1.0.0 released; 2.0 in development. Engines: PostgreSQL, MySQL, MariaDB, SQLite. Each
 source and destination pair is accepted only when listed in [docs/compatibility.md](docs/compatibility.md). Every listed pair
-has an end-to-end test against real servers (PostgreSQL 18.7, MySQL 8.4, MariaDB 11.8) on Windows and Linux CI.
+has an end-to-end test against real servers (PostgreSQL 18.7, MySQL 8.4, MariaDB 11.8): on Linux CI, with all
+servers required, and locally on Windows. Windows CI runs the PostgreSQL and SQLite paths only.
 
 ## Build
 
