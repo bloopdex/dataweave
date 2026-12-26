@@ -707,7 +707,13 @@ fn existing_keys_are_never_overwritten_and_a_failed_batch_leaves_nothing() {
         let spec = load(&text);
         let mut o = open(&spec).unwrap();
         let e = run::run(&spec, &o.plan, &mut o.src, &mut o.dst, &mut NullSink).unwrap_err();
-        assert!(e.message.contains("WEFTCHECK write failed: NOPERM"), "{}", e.message);
+        // Valkey reports `NOPERM …`, Redis 8 `ERR ACL failure in script: …`.
+        assert!(
+            e.message.contains("WEFTCHECK write failed: NOPERM")
+                || e.message.contains("WEFTCHECK write failed: ERR ACL failure in script"),
+            "{}",
+            e.message
+        );
         assert!(
             e.hint.as_deref().unwrap_or("").contains("ACL"),
             "the refusal inside the script keeps its hint: {e:?}"

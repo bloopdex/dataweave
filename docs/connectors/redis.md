@@ -73,8 +73,8 @@ ACL rules, with one key pattern per keyspace:
   The batch script runs these commands under the user's ACL; `DEL` only removes keys the same script created in
   the same batch (see below), and the lock's own key.
 
-A user without a needed command gets the server's `NOPERM` error, cut before any quoted name, with a hint pointing
-here.
+A user without a needed command gets the server's ACL error (`NOPERM`; from Redis 8 inside the batch script,
+`ERR ACL failure in script`), cut before any quoted name, with a hint pointing here.
 
 ## Keyspaces, columns and keys
 

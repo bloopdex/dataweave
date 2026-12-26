@@ -212,14 +212,22 @@ pub(crate) fn redis_error(e: redis::RedisError, ctx: &str) -> Error {
         None => e.to_string(),
     };
     let err = Error::new(ErrorKind::Database, format!("{ctx}: {}", redact(&text)));
-    // Errors raised inside the batch script arrive wrapped (`WEFTCHECK write failed: NOPERM …`).
+    match hint(&text) {
+        Some(h) => err.with_hint(h),
+        None => err,
+    }
+}
+
+/// The hint for a server error. Errors raised inside the batch script arrive wrapped (`WEFTCHECK write failed: …`),
+/// and an ACL refusal there reads `NOPERM …` (Valkey) or `ERR ACL failure in script: …` (Redis 8).
+pub(crate) fn hint(text: &str) -> Option<&'static str> {
     let has = |code: &str| text.split_whitespace().any(|w| w == code);
-    if has("NOPERM") {
-        err.with_hint("the user's ACL lacks a command or a key pattern: see docs/connectors/redis.md for the rules")
+    if has("NOPERM") || text.contains("ACL failure") {
+        Some("the user's ACL lacks a command or a key pattern: see docs/connectors/redis.md for the rules")
     } else if has("OOM") {
-        err.with_hint("the destination reached maxmemory: nothing of this batch was kept")
+        Some("the destination reached maxmemory: nothing of this batch was kept")
     } else {
-        err
+        None
     }
 }
 

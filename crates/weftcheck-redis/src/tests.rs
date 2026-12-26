@@ -153,6 +153,24 @@ fn server_messages_lose_quoted_names() {
 }
 
 #[test]
+fn acl_and_memory_refusals_get_a_hint() {
+    for acl in [
+        "WEFTCHECK write failed: NOPERM User w has no permissions to run the…",
+        "WEFTCHECK write failed: ERR ACL failure in script: User w has no permissions to run the…",
+        "NOPERM this user has no permissions to access one of the keys used as arguments",
+    ] {
+        assert!(hint(acl).unwrap().contains("ACL"), "{acl}");
+    }
+    assert!(
+        hint("WEFTCHECK write failed: OOM command not allowed")
+            .unwrap()
+            .contains("maxmemory")
+    );
+    assert_eq!(hint("ERR wrong number of arguments"), None);
+    assert_eq!(hint("ERR unknown NOPERMISSION thing"), None);
+}
+
+#[test]
 fn keyspaces_have_the_fixed_shape() {
     let t = table("sessions");
     let names: Vec<&str> = t.columns.iter().map(|c| c.name.as_str()).collect();
