@@ -1,10 +1,10 @@
 # ADR-012: Explicit mappings for document and key-value engines
 
-- Status: accepted (2026-12-26); MongoDB section amended when the connector was built (2026-12-26)
+- Status: accepted (2026-12-26); MongoDB and Redis/Valkey sections amended when the connectors were built (2026-12-26)
 
 **Context.** The planner, executor and verifier work on a tabular canonical model (ADR-003). MongoDB documents
-have no fixed shape, nest objects and arrays, and carry BSON types JSON lacks. Redis keys hold strings or hashes of
-strings, with no schema at all. Pretending these are tables would silently drop fields or change types. Inventing
+have no fixed shape, nest objects and arrays, and carry BSON types JSON lacks. Redis keys each hold one of six
+types (strings, hashes, lists, sets, sorted sets, streams), with an expiry time and no schema at all. Pretending these are tables would silently drop fields or change types. Inventing
 a schema by sampling would be a guess that the next document can contradict.
 
 **Decision.** A non-relational engine is mapped to the canonical model by rules the user can read and declare,
@@ -63,27 +63,36 @@ never by inference. Anything outside the declared mapping is carried losslessly 
   server's clock), renewed every 15 s, expiring after 60 s. Each batch transaction checks that the lease is still
   held, so a process that lost it cannot write. MongoDB has no session-scoped lock to use instead.
 
-### Redis and Valkey (key-value)
+### Redis and Valkey (key-value) — amended when the connector was built (2026-12-26)
 
-- There is no catalog, so tables are **declared in the spec** under `[source.tables.<name>]` or
-  `[destination.tables.<name>]`, with:
-  - a key prefix;
-  - a storage kind (`hash`, or `string` for one value column);
-  - one key column;
-  - typed columns.
+The first draft declared typed columns per key prefix, stored as hash fields or one string, with values as canonical
+text. Building it showed that this covers only hashes and strings, loses the value's type, and cannot carry lists,
+sets, sorted sets, streams or expiry times. The implemented design maps the value whole instead:
 
-  The key of a row is the prefix followed by the canonical text form of its key value. Composite keys are refused.
-- **Values are stored as their canonical text form** (docs/spec-language.md §5), and they are parsed back with the
-  declared type. A stored value that does not parse is a row error. NULL is an absent hash field.
-- **Writes never overwrite.** One Lua script per batch checks that none of the batch's keys exist, writes the rows,
-  and writes the ledger records (`weftcheck:*` keys). Redis runs a script atomically. If a key already exists, the
-  batch fails and nothing in it is written.
-- **No snapshot.** Redis has no snapshot reads:
-  - source keys are collected with `SCAN`, then sorted into key order, and the list is held for the run;
-  - a write to the migrated keys during a run or a verification is not hidden: verification reports it as drift or
-    as a difference.
+- A **keyspace** is a key prefix declared in the endpoint (`keyspaces = { sessions = "session:" }`; E015 for
+  missing, overlapping or reserved prefixes). Each keyspace is a table with four fixed columns:
+  - `key`, the key's bytes after the prefix (the primary key);
+  - `type` (string, hash, list, set, zset, stream);
+  - `value`, the whole value as binary-safe JSON (each Redis string is a JSON string, or `{"$base64": …}` when it
+    is not UTF-8);
+  - `expires_at`, the absolute expiry time, NULL for a persistent key.
 
-  The descriptor declares this. Quiesce writes to the keyspace for a trustworthy result.
+  The value form keeps what Redis defines (list order, score order, stream IDs and counters) and sorts what it
+  does not (hash fields, set members), so equal values have one form (docs/connectors/redis.md).
+- **Paths only between Redis and Valkey.** A keyspace has no relational shape. A relational table could be written as
+  `type = 'hash'` rows with a JSON value, but no tested workflow does it, so the matrix does not list it.
+- **Expiry times are absolute** (`PEXPIRETIME` → `PEXPIREAT`): the time a copy takes does not change any TTL, and
+  verification compares them exactly.
+- **Writes never overwrite.** One Lua script per batch checks the run lock and that none of the batch's keys exist,
+  writes the keys and the ledger records (`weftcheck:*` keys), and, if a write fails part-way, deletes the keys it
+  created before returning the error. Redis does not roll back a script, so the script undoes its own writes; it
+  never touches a key that existed before it.
+- **No snapshot.** Source keys are listed with `SCAN` (never `KEYS`), sorted, and read once. A key changed, added,
+  removed or expired after the copy is reported as source drift, and verification is then not established. The
+  descriptor declares `snapshot: none`.
+- **Refused rather than lost:** hash fields with their own expiry times, other types (modules, vector sets),
+  collections over 100,000 elements, strings over 64 MiB, cluster mode. Stream consumer groups are not copied, and
+  the descriptor's limitations say so.
 
 **Consequences.**
 - The planner, executor and verifier are unchanged. Every non-relational value they see is an ordinary canonical

@@ -57,8 +57,8 @@ server fails the job instead of skipping.
 
 | Engine | Client | Fit | 3.0 decision |
 |---|---|---|---|
-| Redis | `redis` 1.x (BSD-3) | No tabular schema, so the shape must be declared (ADR-012):<br>• (a) `MULTI/EXEC` applies a batch and its ledger record atomically;<br>• (c) and (d) there are no snapshot reads: a write during a run is reported by verification as drift or a difference, never hidden;<br>• (e) `SCAN` has no order, so keys are read, then sorted | **Evaluate**: implemented with the snapshot limitation declared, if the tests hold |
-| Valkey | same protocol (`redis` crate) | as Redis | as Redis |
+| Redis | `redis` 1.x (BSD-3), sync, rustls | No tabular schema, so the shape is declared (ADR-012, amended): keyspaces (key prefixes) are tables of key, type, value and absolute expiry time.<br>• (a) one Lua script per batch writes the keys and the ledger record, never overwrites, and removes its own keys on failure (`MULTI/EXEC` was the first idea; a script can check before it writes);<br>• (c) and (d) there are no snapshot reads: a change after the copy makes verification not established, never hidden;<br>• (e) `SCAN` has no order, so keys are listed, then sorted | **Implemented** (limited): docs/connectors/redis.md; 8.12.2 tested in Linux CI |
+| Valkey | same protocol (`redis` crate) | as Redis; identified by `server_name:valkey`; the compatibility investigation is in docs/connectors/valkey.md | **Implemented** (limited), as its own engine: 9.2.2 tested in Linux CI, and both directions with Redis |
 | Aerospike | `aerospike` crate | multi-record transactions only from server 8 | **Planned** |
 | DynamoDB | AWS SDK | `TransactWriteItems` is limited to 100 items; DynamoDB Local exists for tests | **Planned** |
 

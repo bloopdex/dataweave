@@ -17,6 +17,7 @@ tokio-util.workspace = true
 mongodb.workspace = true
 bson.workspace = true
 serde_json.workspace = true
+redis.workspace = true
 # RSA keys: the Windows build of mongod (SChannel) accepts no others; ring cannot generate them.
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
 

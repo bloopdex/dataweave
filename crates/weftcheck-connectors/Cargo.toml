@@ -16,6 +16,7 @@ weftcheck-mysql.workspace = true
 weftcheck-sqlite.workspace = true
 weftcheck-mssql.workspace = true
 weftcheck-mongodb.workspace = true
+weftcheck-redis.workspace = true
 
 [dev-dependencies]
 weftcheck-testkit.workspace = true
@@ -24,6 +25,7 @@ postgres.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+redis.workspace = true
 
 [lints]
 workspace = true

@@ -50,6 +50,25 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - batches commit in a transaction with their ledger records, and runs exclude each other with a lease lock;
   - CI runs the official build on Linux and Windows, checked against a pinned SHA-256;
   - see docs/connectors/mongodb.md.
+- **Redis 8.12 and Valkey 9.2** as sources and destinations (engines `redis` and `valkey`, one new crate
+  `weftcheck-redis`), supported with limitations:
+  - 4 new paths: Redis → Redis, Valkey → Valkey, Redis → Valkey and Valkey → Redis (68 in all); key-value engines
+    exchange data only with each other;
+  - keyspaces (key prefixes, `keyspaces = { name = "prefix" }`, new diagnostic E015) are tables of `key`, `type`,
+    `value` (the whole value as binary-safe JSON) and `expires_at` (the absolute expiry time);
+  - strings, hashes, lists, sets, sorted sets and streams (with their ID counters) are copied byte for byte, and
+    expiry times are copied as absolute times and verified exactly;
+  - keys are listed with SCAN, never KEYS; each batch is one Lua script that never overwrites a key and removes
+    its own keys if a write fails; runs exclude each other with a lease lock;
+  - no snapshot reads: keys changed in the source after the copy make verification not established;
+  - stream consumer groups are not copied; hash field expiry times, other types and oversized values stop the run;
+  - the server is identified on connect (`server_name:valkey`), and the other engine's name is refused;
+  - CI builds Redis from the release tarball and downloads Valkey's official build, both checked against
+    published SHA-256 sums, on Linux (neither has a Windows build);
+  - see docs/connectors/redis.md and docs/connectors/valkey.md.
+- The server stores keyspaces with key-value connections (state database version 2, migrated automatically from
+  version 1), and the dashboard's connection form takes them and shows an engine's limitations.
+- A test checks that docs/compatibility.md's matrix matches the tested paths in the code.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example

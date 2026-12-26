@@ -36,6 +36,7 @@ CREATE TABLE connections (
     schema_name TEXT,
     ledger_schema TEXT,
     tls TEXT,
+    keyspaces TEXT,
     secret BLOB,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -110,12 +111,18 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     c.pragma_update(None, "foreign_keys", "ON")?;
     c.pragma_update(None, "synchronous", "FULL")?;
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if v == 0 {
-        c.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;"))?;
-    } else if v > 1 {
-        return Err(rusqlite::Error::InvalidParameterName(format!(
-            "state database version {v} is newer than this server (1)"
-        )));
+    match v {
+        0 => c.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 2; COMMIT;"))?,
+        // Version 2 added key-value connections' keyspaces (a JSON object of name → key prefix).
+        1 => c.execute_batch(
+            "BEGIN; ALTER TABLE connections ADD COLUMN keyspaces TEXT; PRAGMA user_version = 2; COMMIT;",
+        )?,
+        2 => {}
+        _ => {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "state database version {v} is newer than this server (2)"
+            )));
+        }
     }
     Ok(c)
 }
@@ -194,5 +201,32 @@ mod tests {
         assert_eq!(meta(&c, "k").unwrap(), None);
         assert_eq!(iso(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso(1_798_243_200 + 3661), "2026-12-26T01:01:01Z");
+    }
+
+    #[test]
+    fn version_1_databases_gain_keyspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        let v1 = SCHEMA.replace("    keyspaces TEXT,\n", "");
+        assert_ne!(v1, SCHEMA);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("{v1} PRAGMA user_version = 1;"))
+            .unwrap();
+        let c = open(&path).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 2);
+        c.execute(
+            "INSERT INTO connections (name, engine, keyspaces, created_at, updated_at) VALUES ('k', 'redis', '{}', 0, 0)",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 3)
+            .unwrap();
+        assert!(open(&path).is_err(), "a newer database is refused");
     }
 }

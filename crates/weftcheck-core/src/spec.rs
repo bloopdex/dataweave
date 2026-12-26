@@ -66,6 +66,8 @@ pub struct Endpoint {
     pub tls: TlsMode,
     /// PEM file of CA certificates trusted for `verify-full`, in addition to the system store.
     pub ca_file: Option<PathBuf>,
+    /// Key-value engines: table name → key prefix. A keyspace is the keys starting with its prefix (ADR-012).
+    pub keyspaces: BTreeMap<String, String>,
 }
 
 impl Endpoint {
@@ -229,6 +231,7 @@ struct RawEndpoint {
     ledger_schema: Option<Spanned<String>>,
     tls: Option<Spanned<String>>,
     ca_file: Option<Spanned<String>>,
+    keyspaces: Option<Spanned<BTreeMap<String, Spanned<String>>>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -618,6 +621,33 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         }
     };
     let schema = schema.unwrap_or_default();
+    let keyspaces = keyspaces(cx, r, engine, side);
+    if let (true, Location::Server(u)) = (engine.is_redis_family(), &location) {
+        let scheme = match engine.descriptor().addressing {
+            Addressing::Server { schemes, .. } => schemes[0],
+            Addressing::File => "",
+        };
+        if let Some(s) = &r.schema {
+            cx.err(
+                "E012",
+                s.span().start,
+                format!("{side}: {name} has no schemas; the database number is the URL's"),
+                None,
+            );
+        }
+        if u.database.parse::<u16>().is_err() {
+            let at = r.url.as_ref().map_or(e.span().start, |u| u.span().start);
+            cx.err(
+                "E013",
+                at,
+                format!(
+                    "{side}: a {name} url names a database number, such as {}user@host:6379/0",
+                    scheme
+                ),
+                None,
+            );
+        }
+    }
     let tls = match (&r.tls, &location) {
         (Some(t), _) => match t.get_ref().as_str() {
             "disable" => TlsMode::Disable,
@@ -662,7 +692,75 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         ledger_schema,
         tls,
         ca_file,
+        keyspaces,
     })
+}
+
+/// The prefix of the ledger keys a key-value destination writes; no keyspace may include them.
+pub const LEDGER_KEY_PREFIX: &str = "weftcheck:";
+
+/// Checks `keyspaces`: required for key-value engines and refused elsewhere. Prefixes must not overlap (a key would
+/// belong to two tables) nor reach into the ledger's keys.
+fn keyspaces(cx: &mut Ctx, r: &RawEndpoint, engine: Engine, side: &str) -> BTreeMap<String, String> {
+    let name = engine.descriptor().name;
+    let Some(k) = &r.keyspaces else {
+        if engine.is_redis_family() {
+            cx.err(
+                "E015",
+                r.engine.span().start,
+                format!("{side}: {name} needs `keyspaces`: a table name for each key prefix to migrate"),
+                Some("for example keyspaces = { sessions = \"session:\" }; only keys with these prefixes are read or written"),
+            );
+        }
+        return BTreeMap::new();
+    };
+    if !engine.is_redis_family() {
+        cx.err(
+            "E012",
+            k.span().start,
+            format!("{side}: `keyspaces` is for key-value engines (redis, valkey), not {name}"),
+            None,
+        );
+        return BTreeMap::new();
+    }
+    if k.get_ref().is_empty() {
+        cx.err(
+            "E015",
+            k.span().start,
+            format!("{side}: `keyspaces` names no keyspace"),
+            None,
+        );
+    }
+    let entries: Vec<(&String, &Spanned<String>)> = k.get_ref().iter().collect();
+    for (i, (table, prefix)) in entries.iter().enumerate() {
+        let at = prefix.span().start;
+        if table.is_empty() || table.len() > 63 {
+            cx.err("E015", at, format!("{side}: keyspace names are 1–63 characters"), None);
+        }
+        if prefix.get_ref().starts_with(LEDGER_KEY_PREFIX) {
+            cx.err(
+                "E015",
+                at,
+                format!("{side}: keyspace {table:?}: keys starting with {LEDGER_KEY_PREFIX} are the ledger's"),
+                None,
+            );
+        }
+        for (other, op) in &entries[..i] {
+            let (a, b) = (op.get_ref(), prefix.get_ref());
+            if a.starts_with(b.as_str()) || b.starts_with(a.as_str()) {
+                cx.err(
+                    "E015",
+                    at,
+                    format!("{side}: keyspaces {other:?} and {table:?} overlap: a key could belong to both"),
+                    Some("use prefixes where neither is the start of the other, such as \"user:\" and \"session:\""),
+                );
+            }
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(t, p)| (t.clone(), p.get_ref().clone()))
+        .collect()
 }
 
 /// `postgres://user@host[:port]/database`. Passwords and query parameters are refused.
@@ -805,6 +903,53 @@ email = "lower(email)"
         .unwrap_err();
         assert!(e.diagnostics.iter().any(|d| d.code == "E013"));
         assert!(parse_endpoint("[endpoint]\nengine = \"sqlite\"\npath = \"x.db\"\nhost = 1\n", None).is_err());
+    }
+
+    #[test]
+    fn key_value_endpoints_need_disjoint_keyspaces() {
+        let ep = |body: &str| parse_endpoint(&format!("[endpoint]\n{body}\n"), None);
+        let codes =
+            |body: &str| -> Vec<&'static str> { ep(body).unwrap_err().diagnostics.iter().map(|d| d.code).collect() };
+        let ok = ep(
+            "engine = \"valkey\"\nurl = \"valkey://weft@127.0.0.1/3\"\nkeyspaces = { s = \"session:\", u = \"user:\" }",
+        )
+        .unwrap();
+        assert!(matches!(&ok.location, Location::Server(u) if u.database == "3"));
+        assert_eq!(ok.keyspaces.len(), 2);
+        assert_eq!(ok.keyspaces["s"], "session:");
+        // Missing, empty, overlapping, or reaching into the ledger.
+        assert_eq!(codes("engine = \"redis\"\nurl = \"redis://u@h/0\""), ["E015"]);
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/0\"\nkeyspaces = {}"),
+            ["E015"]
+        );
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/0\"\nkeyspaces = { a = \"user:\", b = \"user:1\" }"),
+            ["E015"]
+        );
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/0\"\nkeyspaces = { a = \"\", b = \"x\" }"),
+            ["E015"]
+        );
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/0\"\nkeyspaces = { l = \"weftcheck:runs\" }"),
+            ["E015"]
+        );
+        // An empty prefix alone is the whole database (the ledger's keys are always left out).
+        assert!(ep("engine = \"redis\"\nurl = \"redis://u@h/0\"\nkeyspaces = { all = \"\" }").is_ok());
+        // The database is a number; there are no schemas; other engines take no keyspaces.
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/cache\"\nkeyspaces = { a = \"a\" }"),
+            ["E013"]
+        );
+        assert_eq!(
+            codes("engine = \"redis\"\nurl = \"redis://u@h/0\"\nschema = \"1\"\nkeyspaces = { a = \"a\" }"),
+            ["E012"]
+        );
+        assert_eq!(
+            codes("engine = \"mysql\"\nurl = \"mysql://u@h/shop\"\nkeyspaces = { a = \"a\" }"),
+            ["E012"]
+        );
     }
 
     #[test]
