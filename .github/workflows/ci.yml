@@ -109,14 +109,14 @@ jobs:
       - run: docker build -t weftcheck:ci .
       - name: Start the image and wait for its health check
         run: |
-          docker run -d --name w -e WEFTCHECK_BEHIND_PROXY=true -e WEFTCHECK_PUBLIC_URL=https://weftcheck.test weftcheck:ci
+          docker run -d --name weftcheck-ci -e WEFTCHECK_BEHIND_PROXY=true -e WEFTCHECK_PUBLIC_URL=https://weftcheck.test weftcheck:ci
           for i in $(seq 1 30); do
-            s=$(docker inspect -f "{{.State.Health.Status}}" w)
+            s=$(docker inspect -f "{{.State.Health.Status}}" weftcheck-ci)
             [ "$s" = healthy ] && break
-            [ "$(docker inspect -f "{{.State.Running}}" w)" = true ] || { docker logs w; exit 1; }
+            [ "$(docker inspect -f "{{.State.Running}}" weftcheck-ci)" = true ] || { docker logs weftcheck-ci; exit 1; }
             sleep 2
           done
-          docker logs w
+          docker logs weftcheck-ci
           test "$s" = healthy
           test "$(docker inspect -f "{{.Config.User}}" weftcheck:ci)" = nonroot
-          docker logs w 2>&1 | grep -q "setup token"
+          docker logs weftcheck-ci 2>&1 | grep -q "setup token"
