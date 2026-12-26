@@ -208,3 +208,67 @@ pub fn random_key() -> Result<[u8; 32]> {
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+
+/// Allows only the statement kinds a destination adapter may issue (ADR-008): reads, inserts, the ledger's
+/// `CREATE … IF NOT EXISTS`, session settings and transaction control. Every statement an adapter sends to the
+/// destination passes it.
+pub fn statement_guard(sql: &str) -> Result<()> {
+    const ALLOWED: &[&str] = &[
+        "SELECT ",
+        "INSERT INTO ",
+        "CREATE SCHEMA IF NOT EXISTS ",
+        "CREATE TABLE IF NOT EXISTS ",
+        "SET ",
+        "START TRANSACTION",
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+    ];
+    let head = sql.trim_start();
+    if ALLOWED
+        .iter()
+        .any(|p| head.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)))
+    {
+        Ok(())
+    } else {
+        Err(crate::Error::internal(format!(
+            "statement guard refused a destination statement starting {:?}",
+            head.chars().take(30).collect::<String>()
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::statement_guard;
+
+    #[test]
+    fn guard_allows_only_reads_inserts_and_ledger_ddl() {
+        for ok in [
+            "SELECT 1",
+            "  insert into t SELECT",
+            "CREATE TABLE IF NOT EXISTS x (a int)",
+            "CREATE SCHEMA IF NOT EXISTS s",
+            "SET x = 1",
+            "BEGIN IMMEDIATE",
+            "COMMIT",
+        ] {
+            assert!(statement_guard(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "DELETE FROM t",
+            "UPDATE t SET a = 1",
+            "TRUNCATE t",
+            "DROP TABLE t",
+            "CREATE TABLE t (a int)",
+            "ALTER TABLE t ADD b int",
+            "PRAGMA writable_schema = 1",
+            "WITH x AS (DELETE FROM t RETURNING *) SELECT 1",
+            "INSERTINTO",
+            "ÉSELECT",
+            "",
+        ] {
+            assert!(statement_guard(bad).is_err(), "{bad}");
+        }
+    }
+}

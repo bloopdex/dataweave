@@ -113,32 +113,7 @@ pub(crate) fn pg_text(v: &Value) -> Option<String> {
     })
 }
 
-/// Allows only the statement kinds the destination adapter may issue (ADR-008): reads, inserts, the ledger's
-/// `CREATE … IF NOT EXISTS`, session settings and transaction control. Everything sent to the destination passes it.
-pub(crate) fn guard(sql: &str) -> Result<()> {
-    const ALLOWED: &[&str] = &[
-        "SELECT ",
-        "INSERT INTO ",
-        "CREATE SCHEMA IF NOT EXISTS ",
-        "CREATE TABLE IF NOT EXISTS ",
-        "SET ",
-        "START TRANSACTION",
-        "COMMIT",
-        "ROLLBACK",
-    ];
-    let head = sql.trim_start();
-    if ALLOWED
-        .iter()
-        .any(|p| head.len() >= p.len() && head[..p.len()].eq_ignore_ascii_case(p))
-    {
-        Ok(())
-    } else {
-        Err(Error::internal(format!(
-            "statement guard refused a destination statement starting {:?}",
-            head.chars().take(30).collect::<String>()
-        )))
-    }
-}
+pub(crate) use weftcheck_core::adapter::statement_guard as guard;
 
 /// A user-supplied invariant query: one SELECT (or WITH … SELECT) statement, run in a read-only transaction.
 pub(crate) fn invariant_sql(sql: &str) -> Result<String> {

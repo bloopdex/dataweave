@@ -3,33 +3,6 @@ use crate::catalog::canonical;
 use weftcheck_core::model::CanonicalType as C;
 
 #[test]
-fn guard_allows_only_reads_inserts_and_ledger_ddl() {
-    for ok in [
-        "SELECT 1",
-        "  insert into t SELECT",
-        "CREATE TABLE IF NOT EXISTS x (a int)",
-        "CREATE SCHEMA IF NOT EXISTS s",
-        "SET x = 1",
-        "COMMIT",
-    ] {
-        assert!(guard(ok).is_ok(), "{ok}");
-    }
-    for bad in [
-        "DELETE FROM t",
-        "UPDATE t SET a = 1",
-        "TRUNCATE t",
-        "DROP TABLE t",
-        "CREATE TABLE t (a int)",
-        "ALTER TABLE t ADD b int",
-        "WITH x AS (DELETE FROM t RETURNING *) SELECT 1",
-        "INSERTINTO",
-        "",
-    ] {
-        assert!(guard(bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
 fn invariant_queries_must_be_single_selects() {
     assert_eq!(
         invariant_sql(" SELECT sum(a) FROM t; ").unwrap(),
