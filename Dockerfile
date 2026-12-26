@@ -2,7 +2,7 @@
 # Weftcheck: the server with its dashboard, plus the CLI. Multi-stage; the runtime image has no shell and runs as a
 # non-root user. Nothing secret is built in: credentials are entered in the dashboard and sealed in /data.
 
-FROM node:24-bookworm-slim AS web
+FROM node:26-bookworm-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
