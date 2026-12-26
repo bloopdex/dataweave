@@ -100,7 +100,7 @@ export const del = <T>(path: string, body: unknown = {}) => api<T>("DELETE", pat
 /** An engine's spec name; the list of engines and what each supports come from GET /connectors. */
 export type Engine = string;
 
-export type Support = "supported" | "supported with limitations" | "planned" | "unsupported";
+export type Support = "supported" | "supported with limitations" | "planned" | "evaluated, deferred" | "needs research" | "unsupported";
 
 export interface EngineInfo {
   name: string;

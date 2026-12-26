@@ -77,3 +77,6 @@
 - The registration work is bounded and listed above. It reuses the CockroachDB pattern.
 
 **Revisit when** the registration evidence above is in CI (target: 3.1), or when a user needs YugabyteDB before then.
+
+**Amendment (3.0, ecosystem research).** Its candidate status is now `evaluated, deferred` (ADR-011 amendment)
+instead of `planned`. The registration requirements above are unchanged.
