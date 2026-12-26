@@ -148,6 +148,8 @@ export interface Connection {
   schema: string | null;
   ledger_schema: string | null;
   tls: "disable" | "require" | "verify-full" | null;
+  /** Key-value engines: keyspace name → key prefix. */
+  keyspaces: Record<string, string> | null;
   has_password: boolean;
   created_at: string;
   updated_at: string;

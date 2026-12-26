@@ -6,6 +6,7 @@
 use crate::crypto::Vault;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 use weftcheck_core::spec::{self, Secret, Spec};
 
@@ -23,6 +24,9 @@ pub struct ConnectionFields {
     pub ledger_schema: Option<String>,
     #[serde(default)]
     pub tls: Option<String>,
+    /// Key-value engines: keyspace name → key prefix.
+    #[serde(default)]
+    pub keyspaces: Option<BTreeMap<String, String>>,
 }
 
 impl ConnectionFields {
@@ -49,7 +53,12 @@ impl ConnectionFields {
         }
         match engine.descriptor().addressing {
             weftcheck_core::engines::Addressing::File => {
-                if self.url.is_some() || self.tls.is_some() || self.schema.is_some() || self.ledger_schema.is_some() {
+                if self.url.is_some()
+                    || self.tls.is_some()
+                    || self.schema.is_some()
+                    || self.ledger_schema.is_some()
+                    || self.keyspaces.is_some()
+                {
                     return Err(format!("a {engine} connection takes only a file name"));
                 }
                 let p = self
@@ -66,6 +75,16 @@ impl ConnectionFields {
                 }
                 let u = self.url.as_deref().ok_or("url is required")?;
                 spec::parse_server_url(u, schemes, default_port)?;
+                // Keyspaces have rules of their own (E015): the spec parser checks them, so a saved connection is usable.
+                if engine.is_redis_family() || self.keyspaces.is_some() {
+                    spec::parse_endpoint(&self.section("endpoint"), None).map_err(|e| {
+                        e.diagnostics
+                            .iter()
+                            .map(|d| d.message.clone())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })?;
+                }
             }
         }
         Ok(())
@@ -85,6 +104,10 @@ impl ConnectionFields {
             if let Some(v) = v {
                 t.insert(k.into(), v.clone().into());
             }
+        }
+        if let Some(ks) = &self.keyspaces {
+            let ks: toml::Table = ks.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect();
+            t.insert("keyspaces".into(), toml::Value::Table(ks));
         }
         let mut outer = toml::Table::new();
         outer.insert(side.into(), toml::Value::Table(t));
@@ -142,7 +165,7 @@ pub struct StoredConnection {
 
 pub fn load_connection(c: &Connection, id: i64) -> rusqlite::Result<Option<StoredConnection>> {
     c.query_row(
-        "SELECT id, name, engine, url, path, schema_name, ledger_schema, tls, secret FROM connections WHERE id = ?1",
+        "SELECT id, name, engine, url, path, schema_name, ledger_schema, tls, secret, keyspaces FROM connections WHERE id = ?1",
         [id],
         |r| {
             Ok(StoredConnection {
@@ -155,12 +178,27 @@ pub fn load_connection(c: &Connection, id: i64) -> rusqlite::Result<Option<Store
                     schema: r.get(5)?,
                     ledger_schema: r.get(6)?,
                     tls: r.get(7)?,
+                    keyspaces: keyspaces(r.get(9)?)?,
                 },
                 secret: r.get(8)?,
             })
         },
     )
     .optional()
+}
+
+/// The stored form of `keyspaces`: a JSON object, or NULL.
+pub fn keyspaces(text: Option<String>) -> rusqlite::Result<Option<BTreeMap<String, String>>> {
+    text.map(|t| {
+        serde_json::from_str(&t)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+    })
+    .transpose()
+}
+
+pub fn keyspaces_text(k: &Option<BTreeMap<String, String>>) -> Option<String> {
+    k.as_ref()
+        .map(|k| serde_json::to_string(k).expect("a map of strings serializes"))
 }
 
 pub fn secret_aad(connection_id: i64) -> String {
@@ -250,6 +288,7 @@ mod tests {
             schema: Some("public".into()),
             ledger_schema: None,
             tls: Some("disable".into()),
+            keyspaces: None,
         }
     }
 
@@ -267,12 +306,51 @@ mod tests {
             schema: None,
             ledger_schema: None,
             tls: None,
+            keyspaces: None,
         };
         assert!(s.validate().is_err());
         for bad in ["a/b.db", "a\\b.db", ".hidden.db", "x.txt", "C:x.db"] {
             assert!(sqlite_file_name(bad).is_err(), "{bad}");
         }
         assert!(sqlite_file_name("shop_v2.sqlite").is_ok());
+    }
+
+    #[test]
+    fn key_value_connections_need_valid_keyspaces() {
+        let kv = |ks: Option<&[(&str, &str)]>| ConnectionFields {
+            name: "cache".into(),
+            engine: "valkey".into(),
+            url: Some("valkey://weft@cache.internal/2".into()),
+            path: None,
+            schema: None,
+            ledger_schema: None,
+            tls: Some("verify-full".into()),
+            keyspaces: ks.map(|k| k.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()),
+        };
+        assert!(
+            kv(Some(&[("sessions", "session:"), ("users", "user:")]))
+                .validate()
+                .is_ok()
+        );
+        for bad in [
+            None,
+            Some(&[][..]),
+            Some(&[("a", "user:"), ("b", "user:1")][..]),
+            Some(&[("l", "weftcheck:x")][..]),
+        ] {
+            assert!(kv(bad).validate().is_err(), "{bad:?}");
+        }
+        let mut pg_with = pg("p");
+        pg_with.keyspaces = kv(Some(&[("a", "a:")])).keyspaces;
+        assert!(pg_with.validate().is_err(), "only key-value engines take keyspaces");
+        // Prefixes are values, written by the serializer: one cannot add keys.
+        let c = kv(Some(&[("a", "x\"\npassword_env = \"HOME")]));
+        let t: toml::Table = compose("version = 1", &c, &c).parse().unwrap();
+        assert_eq!(
+            t["source"]["keyspaces"]["a"].as_str(),
+            Some("x\"\npassword_env = \"HOME")
+        );
+        assert!(t["source"].get("password_env").is_none());
     }
 
     #[test]
