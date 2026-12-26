@@ -2,6 +2,7 @@
 //! docs/architecture.md). The plan is the single description of what a run does and what verification expects.
 
 pub mod convert;
+pub mod draft;
 
 use crate::error::{Diagnostic, Error, Result};
 use crate::expr::check::{self, Checked, Ir, RefInfo, RefResolver, Scope, Ty, TypeInfo, closest};

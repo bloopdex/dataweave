@@ -346,3 +346,33 @@ export interface LedgerRun {
   tool_version: string;
   targets: { name: string; batches: number; written: number; rejected: number }[];
 }
+
+/** GET /connectors/{source}/{destination}: what a path keeps and loses, from the engine descriptors and the matrix. */
+export interface Advice {
+  format: string;
+  source: string;
+  destination: string;
+  status: Support | "refused";
+  refusal: string | null;
+  evidence: string | null;
+  notes: string[];
+  guarantees: { topic: string; level: "kept" | "limited" | "lost"; text: string }[];
+  configuration: Record<"source" | "destination", { addressing: { kind: string; url: string; ledger?: string }; auth: string[]; privileges: string; mapping: string | null }>;
+  limitations: { source: string[]; destination: string[] };
+  alternatives: { destinations_from_source: string[]; sources_to_destination: string[] };
+}
+
+/** POST /advisor/check: a same-name draft of two saved connections, compiled by the planner (writes nothing). */
+export interface AdvisorCheck {
+  advice: Advice;
+  draft: {
+    body: string;
+    matched: { table: string; from: string }[];
+    unmatched_destination: string[];
+    unmatched_source: string[];
+    skipped_columns: string[];
+  } | null;
+  plan: PlanDoc["plan"] | null;
+  diagnostics: Diagnostic[];
+  message?: string;
+}

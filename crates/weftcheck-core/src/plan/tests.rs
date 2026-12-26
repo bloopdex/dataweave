@@ -714,3 +714,45 @@ fn destination_keys_are_proven_one_to_one_or_warned() {
         serde_json::json!({"one_to_one": true})
     );
 }
+
+#[test]
+fn a_draft_maps_same_names_and_compiles() {
+    // The same schema on both sides: the draft is a complete, valid mapping.
+    let src = source();
+    let mut dst = source();
+    dst.engine = Engine::Sqlite;
+    let mut odd = table("Odd Table", vec![col("id", int(32), false), col("the value", text(None), true)], &["id"]);
+    odd.columns.push(col("has`tick", text(None), true));
+    let mut odd_src = odd.clone();
+    odd_src.columns.retain(|c| c.name != "has`tick");
+    odd_src.columns.push(col("has`tick", text(None), true));
+    dst.tables.insert(odd.name.clone(), odd);
+    let mut src2 = src.clone();
+    src2.tables.insert(odd_src.name.clone(), odd_src);
+    src2.tables.insert("extra".into(), table("extra", vec![col("id", int(32), false)], &["id"]));
+    let d = draft::draft(&src2, &dst);
+    assert_eq!(d.unmatched_source, ["extra"]);
+    assert!(d.unmatched_destination.is_empty());
+    assert_eq!(d.skipped_columns, ["Odd Table.has`tick"]);
+    assert!(d.body.contains("\"the value\" = \"`the value`\""), "{}", d.body);
+    let text = d.body.replacen(
+        "version = 1\n",
+        "version = 1\n[source]\nengine = \"postgres\"\nurl = \"postgres://r@127.0.0.1:5432/a\"\n\
+         [destination]\nengine = \"sqlite\"\npath = \"b.db\"\n",
+        1,
+    );
+    // The draft compiles; the column it cannot name is left to its NULL default and listed in `skipped_columns`.
+    let p = compile_text(&text, &src2, &dst).unwrap_or_else(|e| panic!("{e}\n{:#?}\n{text}", e.diagnostics));
+    assert_eq!(p.targets.len(), 3);
+    let odd = p.targets.iter().find(|t| t.name == "Odd Table").unwrap();
+    assert_eq!(odd.unassigned, [("has`tick".to_string(), "NULL")]);
+
+    // A differently named single-column key is paired (MongoDB `_id` ↔ `id`).
+    let mut mongo = source();
+    mongo.engine = Engine::Mongodb;
+    let users = mongo.tables.get_mut("users").unwrap();
+    users.columns[0].name = "_id".into();
+    users.primary_key = vec!["_id".into()];
+    let d = draft::draft(&source(), &mongo);
+    assert!(d.body.contains("_id = \"id\""), "{}", d.body);
+}

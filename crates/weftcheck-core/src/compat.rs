@@ -268,9 +268,220 @@ pub fn document() -> serde_json::Value {
     })
 }
 
+/// The `weftcheck.advice/v1` document for one source → destination pair: whether the path is listed, why not, and
+/// what a migration on it keeps, loses and needs. Everything comes from the matrix and the two descriptors, so the
+/// CLI (`weftcheck connectors SOURCE DESTINATION --json`), the API and the dashboard's advisor cannot disagree.
+pub fn advise(source: Engine, destination: Engine) -> serde_json::Value {
+    use crate::engines::{Addressing, Ledger, Snapshot};
+    use serde_json::json;
+    let (s, d) = (source.descriptor(), destination.descriptor());
+    let (sc, dc) = (s.capabilities, d.capabilities);
+    // level: "kept" (guaranteed), "limited" (kept with a stated limit), "lost" (not available on this path).
+    let g = |topic: &str, level: &str, text: String| json!({"topic": topic, "level": level, "text": text});
+    let snapshot = |side: &str, e: &crate::engines::Descriptor| match e.capabilities.snapshot {
+        Snapshot::Consistent => g(
+            &format!("{side} snapshot"),
+            "kept",
+            format!("{} reads through one consistent, read-only snapshot", e.display),
+        ),
+        Snapshot::Bounded(n) => g(&format!("{side} snapshot"), "limited", format!("{}: {n}", e.display)),
+        Snapshot::None(n) => g(&format!("{side} snapshot"), "lost", format!("{}: {n}", e.display)),
+    };
+    let mut guarantees = vec![
+        if dc.transactional_batches {
+            g(
+                "Atomic batches",
+                "kept",
+                format!("each batch's rows and its ledger record commit together in {}", d.display),
+            )
+        } else {
+            g(
+                "Atomic batches",
+                "limited",
+                format!("{} has no transaction for a batch; see its limitations for what replaces it", d.display),
+            )
+        },
+        if dc.resume {
+            g(
+                "Resume",
+                "kept",
+                "an interrupted run resumes after its last committed batch".into(),
+            )
+        } else {
+            g("Resume", "lost", format!("{} cannot resume an interrupted run", d.display))
+        },
+        if dc.exclusive_lock {
+            g(
+                "One run at a time",
+                "kept",
+                "a second run against the destination is refused while one holds the lock".into(),
+            )
+        } else {
+            g(
+                "One run at a time",
+                "lost",
+                format!("{} has no run lock", d.display),
+            )
+        },
+        snapshot("Source", s),
+        snapshot("Destination", d),
+        match (sc.foreign_keys, dc.foreign_keys) {
+            (true, true) => g(
+                "Relationships",
+                "kept",
+                "foreign keys between mapped tables are planned, and dangling references are counted".into(),
+            ),
+            (true, false) => g(
+                "Relationships",
+                "limited",
+                format!(
+                    "{} does not declare foreign keys: references carried with ref() are verified, not enforced",
+                    d.display
+                ),
+            ),
+            _ => g(
+                "Relationships",
+                "lost",
+                format!("{} has no foreign keys to discover", s.display),
+            ),
+        },
+        if sc.invariant_queries && dc.invariant_queries {
+            g(
+                "Invariants",
+                "kept",
+                "[[invariant]] queries can compare totals on both sides".into(),
+            )
+        } else {
+            g(
+                "Invariants",
+                "lost",
+                "[[invariant]] queries are refused on this path (E009)".into(),
+            )
+        },
+        if sc.tls && dc.tls {
+            g(
+                "Encryption in transit",
+                "kept",
+                "TLS (disable, require, verify-full, ca_file) on both connections".into(),
+            )
+        } else {
+            g(
+                "Encryption in transit",
+                "limited",
+                "one side is a local file: only the other connection uses TLS".into(),
+            )
+        },
+    ];
+    let r = d.rules;
+    let mut values = Vec::new();
+    if r.uuid_as_bytes {
+        values.push(format!("{} has no UUID type: UUIDs are written as 16 bytes into a binary column", d.display));
+    }
+    if r.text_refuses_nul {
+        values.push(format!("{} text cannot hold NUL characters: such values are row errors", d.display));
+    }
+    if r.range.is_some() {
+        values.push(format!(
+            "{} checks each value against what the column can hold (ranges, encodings) before writing; a value it \
+             would change is a row error, never altered",
+            d.display
+        ));
+    }
+    if !sc.catalog_discovery || !dc.catalog_discovery {
+        values.push("the shape of a non-relational side is declared by its mapping, not read from a catalog".into());
+    }
+    values.push(
+        "implicit conversions are only total, deterministic and lossless ones; anything else must be written in the \
+         mapping (round(), to_utc(), text(), …), and the plan shows each one"
+            .into(),
+    );
+    guarantees.push(g("Values", "kept", values.join("; ")));
+    let addressing = |e: &crate::engines::Descriptor| match e.addressing {
+        Addressing::Server {
+            schemes,
+            default_port,
+            ledger,
+            ..
+        } => json!({
+            "kind": "server",
+            "url": format!("{}user@host:{default_port}/database", schemes[0]),
+            "ledger": match ledger { Ledger::OwnSchema => "its own schema (ledger_schema, default weftcheck)", Ledger::DestinationSchema => "weftcheck_* tables or keys beside the data" },
+        }),
+        Addressing::File => json!({"kind": "file", "url": "path = \"file.db\""}),
+    };
+    let names = |v: Vec<Engine>| v.into_iter().map(|e| e.to_string()).collect::<Vec<_>>();
+    let listed = path(source, destination);
+    json!({
+        "format": "weftcheck.advice/v1",
+        "source": s.name,
+        "destination": d.name,
+        "status": listed.map(|p| p.status.as_str()).unwrap_or("refused"),
+        "refusal": check(source, destination).err(),
+        "evidence": listed.map(|p| p.evidence),
+        "notes": listed.map(|p| p.notes).unwrap_or(&[]),
+        "guarantees": guarantees,
+        "configuration": {
+            "source": {"addressing": addressing(s), "auth": s.auth.iter().map(|a| a.as_str()).collect::<Vec<_>>(), "privileges": s.source_privileges, "mapping": s.mapping},
+            "destination": {"addressing": addressing(d), "auth": d.auth.iter().map(|a| a.as_str()).collect::<Vec<_>>(), "privileges": d.destination_privileges, "mapping": d.mapping},
+        },
+        "limitations": {"source": s.limitations, "destination": d.limitations},
+        "alternatives": {
+            "destinations_from_source": names(MATRIX.iter().filter(|p| p.source == source).map(|p| p.destination).collect()),
+            "sources_to_destination": names(MATRIX.iter().filter(|p| p.destination == destination).map(|p| p.source).collect()),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advice_follows_the_matrix_and_the_descriptors() {
+        for s in Engine::ALL {
+            for d in Engine::ALL {
+                let a = advise(s, d);
+                match path(s, d) {
+                    Some(p) => {
+                        assert_eq!(a["status"], p.status.as_str());
+                        assert!(a["refusal"].is_null());
+                        assert_eq!(a["notes"].as_array().unwrap().len(), p.notes.len());
+                    }
+                    None => {
+                        assert_eq!(a["status"], "refused");
+                        assert_eq!(a["refusal"], check(s, d).unwrap_err());
+                    }
+                }
+                let levels: Vec<&str> = a["guarantees"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|g| g["level"].as_str().unwrap())
+                    .collect();
+                assert!(levels.iter().all(|l| ["kept", "limited", "lost"].contains(l)), "{levels:?}");
+            }
+        }
+        // A key-value destination has no snapshot: the advice says so rather than promising one.
+        let kv = advise(Engine::Redis, Engine::Valkey);
+        let snap = kv["guarantees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["topic"] == "Destination snapshot")
+            .unwrap();
+        assert_eq!(snap["level"], "lost");
+        assert_eq!(kv["status"], "supported with limitations");
+        // A refused pair says why and what is possible instead.
+        let no = advise(Engine::Postgres, Engine::Redis);
+        assert_eq!(no["status"], "refused");
+        assert!(
+            no["alternatives"]["destinations_from_source"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("mysql"))
+        );
+        assert_eq!(advise(Engine::Postgres, Engine::Mysql)["status"], "supported");
+    }
 
     /// docs/compatibility.md's table is a rendering of MATRIX: every engine as a row and a column, "—" exactly for
     /// unlisted pairs, "limited" exactly for Limited paths.

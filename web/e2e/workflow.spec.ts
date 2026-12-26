@@ -25,7 +25,7 @@ async function signIn(page: Page, user: string, pass: string) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-const PAGES = ["/", "/connections", "/migrations", "/verification", "/history", "/schedules", "/monitoring", "/users", "/audit", "/settings", "/account"];
+const PAGES = ["/", "/connections", "/migrations", "/verification", "/history", "/schedules", "/monitoring", "/users", "/audit", "/settings", "/account", "/ecosystem", "/ecosystem/postgres", "/advisor?source=sqlite&destination=sqlite"];
 let migrationUrl = "";
 
 test("an administrator migrates and verifies from the dashboard", async ({ page }) => {
@@ -126,6 +126,15 @@ test("an administrator migrates and verifies from the dashboard", async ({ page 
   await expect(page.getByText("Paused")).toBeVisible();
   await page.goto("/monitoring");
   await expect(page.getByText("batch_committed").first()).toBeVisible();
+
+  // ---- ecosystem and advisor: a matrix cell opens the path's advice; a check reads both connections, writes nothing
+  await page.goto("/ecosystem");
+  await page.getByRole("region", { name: "Compatibility matrix" }).getByRole("link", { name: "sqlite to sqlite: tested" }).click();
+  await expect(page.getByRole("heading", { name: "sqlite → sqlite" })).toBeVisible();
+  await page.getByLabel("Source connection").selectOption({ label: "shop" });
+  await page.getByLabel("Destination connection").selectOption({ label: "warehouse" });
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByText(/table(s)? matched by name/)).toBeVisible();
 
   // ---- administration
   await page.goto("/users");

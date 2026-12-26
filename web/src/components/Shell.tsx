@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import {
   Activity,
+  Boxes,
   CalendarClock,
+  Compass,
   Database,
   GitCompareArrows,
   History,
@@ -31,6 +33,8 @@ const NAV: { to: string; label: string; Icon: typeof Database; role: Role; end?:
   { to: "/history", label: "History & reports", Icon: History, role: "viewer" },
   { to: "/schedules", label: "Schedules", Icon: CalendarClock, role: "viewer" },
   { to: "/monitoring", label: "Monitoring", Icon: Activity, role: "viewer" },
+  { to: "/ecosystem", label: "Ecosystem", Icon: Boxes, role: "viewer" },
+  { to: "/advisor", label: "Compatibility advisor", Icon: Compass, role: "viewer" },
 ];
 const ADMIN: typeof NAV = [
   { to: "/users", label: "Users", Icon: Users, role: "admin" },
