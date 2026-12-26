@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use weftcheck_core::adapter::{self, Destination, EventRecord, RunStatus, Source};
+use weftcheck_core::adapter::{Destination, Source};
 use weftcheck_core::model::{Dataset, Engine};
 use weftcheck_core::plan::{self, Plan};
 use weftcheck_core::spec::{self, Spec};
@@ -204,46 +204,12 @@ fn check(path: &Path, spec: &Spec) -> Result<u8> {
 fn plan_cmd(path: &Path, spec: &Spec, as_json: bool) -> Result<u8> {
     let s = compile(path, spec)?;
     if as_json {
-        println!("{:#}", plan_json(&s.plan));
+        println!("{:#}", weftcheck_core::json::plan(&s.plan));
     } else {
         print!("{}", s.plan.describe());
         println!("\nplan hash {}", s.plan.hash);
     }
     Ok(0)
-}
-
-fn plan_json(p: &Plan) -> Json {
-    let targets: Vec<Json> = p
-        .order
-        .iter()
-        .map(|&i| {
-            let t = &p.targets[i];
-            json!({
-                "name": t.name,
-                "source": t.source.name,
-                "source_key": t.source_key_names(),
-                "destination_key": t.dest_key_names(),
-                "filtered": t.filter.is_some(),
-                "columns": t.columns.iter().map(|c| json!({
-                    "name": c.name, "expression": c.text, "expression_type": c.ty.ty.to_string(), "nullable": c.ty.nullable,
-                    "column_type": c.column.ty.to_string(), "native": c.column.native, "conversion": c.coerce.describe(),
-                })).collect::<Vec<_>>(),
-                "unassigned": t.unassigned.iter().map(|(n, why)| json!({"name": n, "reason": why})).collect::<Vec<_>>(),
-                "overriding_system_value": t.overriding_system_value,
-            })
-        })
-        .collect();
-    json!({
-        "format": "weftcheck.plan/v1",
-        "hash": p.hash,
-        "spec_hash": p.spec_hash,
-        "targets": targets,
-        "relationships": p.relationships.iter().map(|r| json!({
-            "name": r.name, "child": p.targets[r.child].name, "child_columns": r.child_columns,
-            "parent": p.targets[r.parent].name, "parent_columns": r.parent_columns,
-        })).collect::<Vec<_>>(),
-        "warnings": p.warnings.iter().map(|w| json!({"code": w.code, "message": w.message})).collect::<Vec<_>>(),
-    })
 }
 
 fn discover(spec: &Spec, side: Side, as_json: bool) -> Result<u8> {
@@ -252,23 +218,7 @@ fn discover(spec: &Spec, side: Side, as_json: bool) -> Result<u8> {
         Side::Destination => open_destination(spec)?.discover()?,
     };
     if as_json {
-        let tables: Vec<Json> = d
-            .tables
-            .values()
-            .map(|t| {
-                json!({
-                    "name": t.name, "primary_key": t.primary_key, "uniques": t.uniques, "estimated_rows": t.estimated_rows,
-                    "columns": t.columns.iter().map(|c| json!({
-                        "name": c.name, "type": c.ty.to_string(), "native": c.native, "nullable": c.nullable,
-                        "default": c.default, "identity": c.identity.is_some(), "generated": c.generated,
-                    })).collect::<Vec<_>>(),
-                    "foreign_keys": t.foreign_keys.iter().map(|f| json!({
-                        "name": f.name, "columns": f.columns, "parent_table": f.parent_table, "parent_columns": f.parent_columns,
-                    })).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        println!("{:#}", json!({ "namespace": d.namespace, "tables": tables }));
+        println!("{:#}", weftcheck_core::json::dataset(&d));
         return Ok(0);
     }
     for t in d.tables.values() {
@@ -416,34 +366,7 @@ fn print_verification(r: &Json) {
 }
 
 fn history(spec: &Spec, as_json: bool) -> Result<u8> {
-    let mut dst = open_destination(spec)?;
-    let mut out = Vec::new();
-    for r in dst.runs()? {
-        let events = dst.events(&r.run_id)?;
-        let status = match adapter::status(&events) {
-            RunStatus::Completed => "completed",
-            RunStatus::Incomplete => "incomplete",
-            RunStatus::Abandoned => "abandoned",
-        };
-        let verified = events
-            .iter()
-            .rev()
-            .find(|e| e.event == "verified" || e.event == "verification_failed")
-            .map(|e| e.detail.clone());
-        let mut targets = Vec::new();
-        for t in &spec.targets {
-            let b = dst.batches(&r.run_id, &t.table.value)?;
-            let rejects = dst.rejected_keys(&r.run_id, &t.table.value)?;
-            targets.push(json!({
-                "name": t.table.value, "batches": b.len(), "written": b.iter().map(|x| x.written).sum::<i64>(),
-                "rejected": rejects.len(), "rejected_keys": rejects.iter().take(20).collect::<Vec<_>>(),
-            }));
-        }
-        out.push(json!({
-            "run_id": r.run_id, "created_at": r.created_at, "status": status, "last_verification": verified,
-            "same_spec": r.spec_hash == spec.hash, "tool_version": r.tool_version, "targets": targets,
-        }));
-    }
+    let out = weftcheck_core::json::history(spec, open_destination(spec)?.as_mut())?;
     if as_json {
         println!("{:#}", json!({ "runs": out }));
     } else if out.is_empty() {
@@ -480,17 +403,7 @@ fn history(spec: &Spec, as_json: bool) -> Result<u8> {
 }
 
 fn abandon(spec: &Spec, run_id: &str) -> Result<u8> {
-    let mut dst = open_destination(spec)?;
-    dst.lock()?;
-    if !dst.runs()?.iter().any(|r| r.run_id == run_id) {
-        return Err(Error::precondition(format!("no run {run_id:?} in the ledger")));
-    }
-    if adapter::status(&dst.events(run_id)?) != RunStatus::Incomplete {
-        return Err(Error::precondition(format!(
-            "run {run_id} is not incomplete; only an incomplete run can be abandoned"
-        )));
-    }
-    dst.append_event(&EventRecord::new(run_id, "abandoned", None, "by weftcheck abandon"))?;
+    run::abandon(open_destination(spec)?.as_mut(), run_id, "by weftcheck abandon")?;
     println!("run {run_id} abandoned; rows it wrote remain in the destination (Weftcheck never deletes)");
     Ok(0)
 }

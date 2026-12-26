@@ -463,6 +463,29 @@ pub fn parse(text: &str, base: Option<&Path>) -> Result<Spec> {
     })
 }
 
+/// Parses a document holding one `[endpoint]` table, with the same rules as a spec's `[source]`/`[destination]`
+/// (used by the server to open a single connection).
+pub fn parse_endpoint(text: &str, base: Option<&Path>) -> Result<Endpoint> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct One {
+        endpoint: Spanned<RawEndpoint>,
+    }
+    let raw: One = toml::from_str(text).map_err(|e| {
+        let loc = e.span().map(|s| line_col(text, s.start));
+        Error::spec(vec![Diagnostic::error("E001", e.message().to_string()).at(loc)])
+    })?;
+    let mut cx = Ctx {
+        text,
+        diags: Vec::new(),
+    };
+    let ep = endpoint(&mut cx, &raw.endpoint, "endpoint", base);
+    match ep {
+        Some(ep) if cx.diags.is_empty() => Ok(ep),
+        _ => Err(Error::spec(cx.diags)),
+    }
+}
+
 fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Path>) -> Option<Endpoint> {
     let r = e.get_ref();
     let engine = match r.engine.get_ref().as_str() {
@@ -758,6 +781,26 @@ email = "lower(email)"
         s.destination.password = Some(Secret::new("hunter2"));
         assert!(!format!("{s:?}").contains("hunter2"));
         assert_eq!(s.destination.resolve_password().unwrap().as_deref(), Some("hunter2"));
+    }
+
+    #[test]
+    fn a_single_endpoint_parses_with_the_spec_rules() {
+        let ep = parse_endpoint(
+            "[endpoint]\nengine = \"mysql\"\nurl = \"mysql://u@db.example.com/shop\"\n",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (ep.engine, ep.schema.as_str(), ep.tls),
+            (Engine::Mysql, "shop", TlsMode::VerifyFull)
+        );
+        let e = parse_endpoint(
+            "[endpoint]\nengine = \"postgres\"\nurl = \"postgres://u:pw@h/db\"\n",
+            None,
+        )
+        .unwrap_err();
+        assert!(e.diagnostics.iter().any(|d| d.code == "E013"));
+        assert!(parse_endpoint("[endpoint]\nengine = \"sqlite\"\npath = \"x.db\"\nhost = 1\n", None).is_err());
     }
 
     #[test]
