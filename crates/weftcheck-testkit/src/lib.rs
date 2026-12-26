@@ -147,9 +147,12 @@ impl PgCluster {
 
     /// Runs SQL in a database (setup and fault injection).
     pub fn exec(&self, db: &str, sql: &str) {
-        self.client(db)
-            .batch_execute(sql)
-            .unwrap_or_else(|e| panic!("SQL failed: {e}\n{sql}"));
+        self.client(db).batch_execute(sql).unwrap_or_else(|e| {
+            panic!(
+                "SQL failed: {}\n{sql}",
+                e.as_db_error().map_or(e.to_string(), |d| d.message().to_string())
+            )
+        });
     }
 
     pub fn scalar_i64(&self, db: &str, sql: &str) -> i64 {

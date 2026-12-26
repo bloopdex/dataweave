@@ -24,6 +24,8 @@ CREATE TABLE kinds (
     u uuid, j json, jb jsonb, by bytea, c char(5), iv interval);
 INSERT INTO users SELECT g, 'User' || g || '@Example.com ', CASE WHEN g % 7 = 0 THEN NULL ELSE 'Name ' || g END, 'secret',
     CASE WHEN g % 50 = 0 THEN now() END FROM generate_series(1, 2300) g;
+-- Text COPY's format would interpret if it were not escaped.
+UPDATE users SET name = E'tab\there\nline\r\\back \\N \\.' WHERE id = 3;
 INSERT INTO orders SELECT g, CASE WHEN g % 11 = 0 OR (1 + (g * 7) % 2300) % 50 = 0 THEN NULL ELSE 1 + (g * 7) % 2300 END, (g * 13 % 100000) / 100.0,
     timestamp '2024-01-01' + g * interval '37 minutes', (ARRAY['new','paid','shipped'])[1 + g % 3]::order_status,
     jsonb_build_object('n', g, 'k', 'v' || g), ARRAY['a', 'b' || g] FROM generate_series(1, 3100) g;
