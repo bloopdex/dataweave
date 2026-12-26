@@ -22,7 +22,7 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 toml = "1"
 bigdecimal = "0.4"
 blake3 = "1"
-getrandom = "0.3"
+getrandom = "0.4"
 postgres = "0.19"
 # Pure-Rust compression and rustls with ring (aws-lc needs cmake and nasm on Windows). MariaDB ed25519 auth (client_ed25519) is left out: it pulls curve25519-dalek (RUSTSEC-2026-0620).
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "buffer-pool", "rustls-tls-ring"] }
