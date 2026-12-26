@@ -463,6 +463,34 @@ async fn the_dashboard_api_end_to_end() {
     let v = t.finish(&admin, r.json()["job_id"].as_i64().unwrap()).await;
     assert_eq!(v["status"], "verification_failed", "{v}");
     assert_ne!(v["verification"], "passed");
+    let page = t
+        .req(
+            &admin,
+            "GET",
+            &format!("/api/v1/jobs?migration_id={mid}&limit=1&has_report=true"),
+            None,
+        )
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    let page = page.json();
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let cursor = page["next_cursor"].as_i64().expect("a second page");
+    let rest = t
+        .req(&admin, "GET", &format!("/api/v1/jobs?limit=50&cursor={cursor}"), None)
+        .await
+        .json();
+    assert!(
+        rest["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|j| j["id"].as_i64().unwrap() < cursor)
+    );
+    let ev = t.req(&admin, "GET", "/api/v1/events?limit=3&level=info", None).await;
+    assert_eq!(
+        (ev.status, ev.json()["items"].as_array().unwrap().len()),
+        (StatusCode::OK, 3)
+    );
 
     // ---- schedules never stack runs
     let r = t

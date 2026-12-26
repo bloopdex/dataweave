@@ -46,20 +46,27 @@ struct JobFilter {
     migration_id: Option<i64>,
     status: Option<String>,
     kind: Option<String>,
-    #[serde(flatten)]
-    page: Page,
+    /// Only jobs that completed a verification (true) or did not (false).
+    has_report: Option<bool>,
+    // Not `#[serde(flatten)] Page`: serde_urlencoded cannot parse numbers through flatten.
+    limit: Option<u32>,
+    cursor: Option<i64>,
 }
 
 async fn list(State(s): State<Shared>, _a: Auth, Q(f): Q<JobFilter>) -> ApiResult<Json<J>> {
     let db = s.db();
-    let lim = f.page.limit();
+    let page = Page {
+        limit: f.limit,
+        cursor: f.cursor,
+    };
+    let lim = page.limit();
     let mut st = db.prepare(&format!(
         "SELECT {JOB_COLS} FROM jobs WHERE id < ?1 AND (?2 IS NULL OR migration_id = ?2) AND (?3 IS NULL OR status = ?3)
-         AND (?4 IS NULL OR kind = ?4) ORDER BY id DESC LIMIT ?5"
+         AND (?4 IS NULL OR kind = ?4) AND (?6 IS NULL OR (report IS NOT NULL) = ?6) ORDER BY id DESC LIMIT ?5"
     ))?;
     let items = st
         .query_map(
-            params![f.page.before(), f.migration_id, f.status, f.kind, lim + 1],
+            params![page.before(), f.migration_id, f.status, f.kind, lim + 1, f.has_report],
             |r| Ok((r.get::<_, i64>(0)?, job_json(r)?)),
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -237,20 +244,24 @@ async fn report(State(s): State<Shared>, _a: Auth, Path(id): Path<i64>, Q(f): Q<
 #[derive(Deserialize)]
 struct EventFilter {
     level: Option<String>,
-    #[serde(flatten)]
-    page: Page,
+    limit: Option<u32>,
+    cursor: Option<i64>,
 }
 
 /// Recent events of all jobs, newest first (the monitoring page's log).
 async fn all_events(State(s): State<Shared>, _a: Auth, Q(f): Q<EventFilter>) -> ApiResult<Json<J>> {
     let db = s.db();
-    let lim = f.page.limit();
+    let page = Page {
+        limit: f.limit,
+        cursor: f.cursor,
+    };
+    let lim = page.limit();
     let mut st = db.prepare(
         "SELECT e.rowid, e.job_id, j.migration_name, e.seq, e.at, e.level, e.name, e.fields FROM job_events e JOIN jobs j ON j.id = e.job_id
          WHERE e.rowid < ?1 AND (?2 IS NULL OR e.level = ?2) ORDER BY e.rowid DESC LIMIT ?3",
     )?;
     let items = st
-        .query_map(params![f.page.before(), f.level, lim + 1], |r| {
+        .query_map(params![page.before(), f.level, lim + 1], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 json!({ "job_id": r.get::<_, i64>(1)?, "migration_name": r.get::<_, String>(2)?, "seq": r.get::<_, i64>(3)?,

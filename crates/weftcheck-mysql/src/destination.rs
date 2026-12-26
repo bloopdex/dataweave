@@ -128,7 +128,7 @@ impl Destination for MysqlDestination {
     /// A named lock per destination schema, held by this session until it disconnects.
     fn lock(&mut self) -> Result<()> {
         let name = format!("weftcheck:{}", &blake3_hex(self.ep.schema.as_bytes())[..40]);
-        let r = self.rows("SELECT GET_LOCK(?, 0)", vec![text(&name)])?;
+        let r = self.rows("SELECT GET_LOCK(?, 5)", vec![text(&name)])?;
         if r.first().and_then(|r| r.get::<Option<i64>, _>(0)).flatten() == Some(1) {
             Ok(())
         } else {

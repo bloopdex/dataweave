@@ -46,6 +46,9 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ### Fixed
 
+- A run started right after a crashed run could be refused with "another Weftcheck process is running": the
+  server had not yet ended the dead session that held the destination lock. PostgreSQL, MySQL and MariaDB
+  destinations now wait up to 5 s for that lock.
 - Test kit: local MySQL servers outlived their tests on Windows, because mysqld runs as a monitor that spawns the
   server, and only the monitor was killed. Servers now shut down cleanly, and on timeout the whole process tree is
   killed.
