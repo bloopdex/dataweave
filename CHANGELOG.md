@@ -78,6 +78,16 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   one-to-one function of the source key, or warns before the run that two source rows could share a key (a
   transformation such as `lower()`, a key that leaves out source key columns, or a MySQL, MariaDB, TiDB or SQL
   Server text key, whose collation can equate distinct values).
+- Compatibility advice for a path: `weftcheck connectors SOURCE DEST --json` and
+  `GET /api/v1/connectors/{source}/{destination}` (format `weftcheck.advice/v1`) give the status or the refusal,
+  what the path keeps and loses, the configuration and privileges each side needs, the limitations and the tested
+  alternatives, all from the engine descriptors. The text output of `weftcheck connectors SOURCE DEST` lists the
+  same guarantees.
+- `POST /api/v1/advisor/check` (Operator) reads two saved connections read-only, drafts a mapping of same-name
+  tables and columns, and compiles it with the planner. It writes nothing.
+- Dashboard: **Ecosystem** (engines, the tested matrix and the engines not available, with search and a family
+  filter, all from `GET /connectors`), engine details, and the **Compatibility advisor** (advice, required
+  guarantees, a check with saved connections, and "create migration from this draft").
 
 ### Fixed
 - Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"

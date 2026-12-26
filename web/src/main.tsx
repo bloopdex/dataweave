@@ -16,6 +16,8 @@ import { JobDetail } from "./pages/Job";
 import { History, Verification } from "./pages/History";
 import { Schedules } from "./pages/Schedules";
 import { Monitoring } from "./pages/Monitoring";
+import { Ecosystem, EngineDetail } from "./pages/Ecosystem";
+import { Advisor } from "./pages/Advisor";
 import { Audit, Settings, Users } from "./pages/Admin";
 import { NotFound } from "./pages/NotFound";
 
@@ -50,6 +52,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="history" element={<History />} />
               <Route path="schedules" element={<Schedules />} />
               <Route path="monitoring" element={<Monitoring />} />
+              <Route path="ecosystem" element={<Ecosystem />} />
+              <Route path="ecosystem/:engine" element={<EngineDetail />} />
+              <Route path="advisor" element={<Advisor />} />
               <Route path="users" element={<Users />} />
               <Route path="audit" element={<Audit />} />
               <Route path="settings" element={<Settings />} />

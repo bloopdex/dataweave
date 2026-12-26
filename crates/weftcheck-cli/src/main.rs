@@ -106,7 +106,8 @@ enum Command {
         engine: Option<String>,
         /// With ENGINE: the destination of a path to check.
         destination: Option<String>,
-        /// Print the document as JSON (the same as GET /api/v1/connectors).
+        /// Print JSON: the document (GET /api/v1/connectors), or for a path its advice
+        /// (GET /api/v1/connectors/SOURCE/DEST).
         #[arg(long)]
         json: bool,
     },
@@ -529,6 +530,11 @@ fn connectors(engine: Option<&str>, destination: Option<&str>, as_json: bool) ->
                     return 1;
                 }
             };
+            if as_json {
+                let advice = compat::advise(s, d);
+                println!("{advice:#}");
+                return u8::from(advice["status"] == "refused");
+            }
             match compat::check(s, d) {
                 Ok(()) => {
                     let p = compat::path(s, d).expect("checked");
@@ -540,6 +546,14 @@ fn connectors(engine: Option<&str>, destination: Option<&str>, as_json: bool) ->
                         for l in e.descriptor().limitations {
                             println!("  {role} limitation: {l}");
                         }
+                    }
+                    for g in compat::advise(s, d)["guarantees"].as_array().into_iter().flatten() {
+                        println!(
+                            "  {:<8}{}: {}",
+                            g["level"].as_str().unwrap_or_default(),
+                            g["topic"].as_str().unwrap_or_default(),
+                            g["text"].as_str().unwrap_or_default()
+                        );
                     }
                 }
                 Err(why) => {

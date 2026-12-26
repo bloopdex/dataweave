@@ -358,3 +358,21 @@ fn password_authentication_with_a_select_only_source_role_never_leaks_the_passwo
         );
     }
 }
+
+#[test]
+fn connectors_advises_on_a_path_and_refuses_an_untested_one() {
+    let o = weft(&["connectors", "redis", "valkey", "--json"], &[]);
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    let a: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(a["format"], "weftcheck.advice/v1");
+    assert_eq!(a["status"], "supported with limitations");
+    assert!(a["guarantees"].as_array().is_some_and(|g| !g.is_empty()));
+    let o = weft(&["connectors", "postgres", "redis", "--json"], &[]);
+    assert_eq!(code(&o), 1, "{}", text(&o));
+    let a: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(a["status"], "refused");
+    assert!(a["refusal"].as_str().is_some_and(|r| !r.is_empty()));
+    let o = weft(&["connectors", "postgres", "sqlite"], &[]);
+    assert_eq!(code(&o), 0);
+    assert!(text(&o).contains("Atomic batches"), "{}", text(&o));
+}

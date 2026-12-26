@@ -3,6 +3,7 @@
 //! CSRF token. Errors are `{"error": {"code", "message", "details"?}}`.
 
 mod access;
+mod advisor;
 mod connections;
 mod jobs;
 mod migrations;
@@ -426,6 +427,7 @@ impl FromRequestParts<Shared> for ClientIp {
 pub fn router(state: Shared) -> Router {
     let api = Router::new()
         .merge(access::routes())
+        .merge(advisor::routes())
         .merge(connections::routes())
         .merge(migrations::routes())
         .merge(jobs::routes())
