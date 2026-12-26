@@ -61,7 +61,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with: { name: web-dist, path: web-dist }
       - run: cargo build --release --locked -p weftcheck-cli -p weftcheck-server
       - name: Package
@@ -84,9 +84,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with: { path: dist, pattern: archive-*, merge-multiple: true }
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with: { name: notes, path: dist }
       - name: Checksums
         working-directory: dist
