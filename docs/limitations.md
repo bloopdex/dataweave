@@ -61,6 +61,9 @@ What Weftcheck 1.0 does not do, or does with a stated limit. Each item says what
 
 ## Verification
 
+- **Verification needs a Weftcheck run in the ledger.** It uses the ledger for the batch boundaries, copy-time
+  fingerprints and rejected keys, so a copy made by another tool cannot be verified in 1.0. Phase 0 named this use
+  as a way to widen usefulness; it remains an evolution candidate.
 - **Drill-down is capped** at 10,000 rows per target, and lists at most 100 entries of each kind. Beyond the cap
   the report says so and gives the number of mismatched buckets as a lower bound.
 - **Drift is located per batch range**, not per row. A target with drift is `not_established`, not `failed`.

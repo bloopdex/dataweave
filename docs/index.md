@@ -15,4 +15,6 @@
 - [adr/INDEX.md](adr/INDEX.md): architecture decisions
 - [testing.md](testing.md): test layers and the E1–E5 evidence
 - [performance.md](performance.md): benchmark and baseline
+- [maintenance.md](maintenance.md): handover, procedures, outstanding issues, evolution candidates
+- [project/](project/): final completion report, Phase 0 report (22 sections), Source of Truth change proposal
 - [research/phase-0-research.md](research/phase-0-research.md): the research behind the design
