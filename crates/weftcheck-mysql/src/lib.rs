@@ -24,6 +24,9 @@ const SQL_MODE: &str = "SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,N
 ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY'";
 
 fn connect(ep: &Endpoint) -> Result<Conn> {
+    // tiberius (SQL Server) links aws-lc-rs next to ring, so rustls can no longer pick a default: pin ring.
+    #[allow(deprecated)] // ring lacks post-quantum key exchange: see the shortcut in weftcheck-postgres tls.rs
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let Location::Server(url) = &ep.location else {
         return Err(Error::internal("MySQL adapter given a non-MySQL endpoint"));
     };

@@ -15,6 +15,7 @@ weftcheck-core = { path = "crates/weftcheck-core" }
 weftcheck-postgres = { path = "crates/weftcheck-postgres" }
 weftcheck-sqlite = { path = "crates/weftcheck-sqlite" }
 weftcheck-mysql = { path = "crates/weftcheck-mysql" }
+weftcheck-mssql = { path = "crates/weftcheck-mssql" }
 weftcheck-connectors = { path = "crates/weftcheck-connectors" }
 weftcheck-testkit = { path = "crates/weftcheck-testkit" }
 serde = { version = "1", features = ["derive"] }
@@ -30,11 +31,15 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 proptest = "1"
 tempfile = "3"
-# TLS with the ring provider only (aws-lc needs cmake and nasm to build on Windows).
+# TLS with the ring provider (aws-lc needs cmake and nasm to build on Windows). tiberius still links aws-lc-rs as its fallback,
+# so the MySQL and SQL Server adapters install ring as the process default before connecting.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rustls-native-certs = "0.8"
 rcgen = "0.14"
+tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

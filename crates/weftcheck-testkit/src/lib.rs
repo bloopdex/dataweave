@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub mod cockroach;
+pub mod mssql;
 pub mod mysql;
 pub use mysql::{Flavor, MyServer};
 

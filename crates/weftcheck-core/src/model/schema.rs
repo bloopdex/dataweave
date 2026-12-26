@@ -11,6 +11,7 @@ pub enum Engine {
     Mariadb,
     Cockroach,
     Tidb,
+    Mssql,
 }
 
 impl fmt::Display for Engine {

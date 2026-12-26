@@ -14,6 +14,7 @@ pub fn open_source(ep: &Endpoint) -> Result<BoxSource> {
         Engine::Postgres | Engine::Cockroach => Box::new(weftcheck_postgres::PgSource::connect(ep)?),
         Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlSource::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteSource::open(ep)?),
+        Engine::Mssql => Box::new(weftcheck_mssql::MssqlSource::connect(ep)?),
     })
 }
 
@@ -22,6 +23,7 @@ pub fn open_destination(ep: &Endpoint) -> Result<BoxDestination> {
         Engine::Postgres | Engine::Cockroach => Box::new(weftcheck_postgres::PgDestination::connect(ep)?),
         Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlDestination::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteDestination::open(ep)?),
+        Engine::Mssql => Box::new(weftcheck_mssql::MssqlDestination::connect(ep)?),
     })
 }
 

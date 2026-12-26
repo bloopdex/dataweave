@@ -45,8 +45,10 @@ jobs:
       WEFTCHECK_REQUIRE_MYSQL: "1"
       WEFTCHECK_REQUIRE_CRDB: "1"
       WEFTCHECK_REQUIRE_TIDB: "1"
+      WEFTCHECK_REQUIRE_MSSQL: "1"
       WEFTCHECK_MYSQL_URL: root@127.0.0.1:3306
       WEFTCHECK_TIDB_URL: root@127.0.0.1:4000
+      WEFTCHECK_MSSQL_URL: sa@127.0.0.1:1433
       WEFTCHECK_MARIADB_URL: root@127.0.0.1:3307
     steps:
       - uses: actions/checkout@v7
@@ -65,10 +67,22 @@ jobs:
           docker run -d --name tidb -p 4000:4000 -v "$PWD/ci/tidb.toml:/tidb.toml:ro"
           pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5
           --config=/tidb.toml
+      # SQL Server (Developer edition, for testing) runs only as a Linux container, pinned by digest. Its
+      # administrator password is generated for this job and masked; nothing is stored.
+      - name: SQL Server 2022 CU27
+        run: |
+          pw="Wc1-$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          echo "WEFTCHECK_MSSQL_SA_PASSWORD=$pw" >> "$GITHUB_ENV"
+          MSSQL_SA_PASSWORD="$pw" docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD \
+            -e MSSQL_PID=Developer \
+            mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
       - run: cargo test --workspace --all-features -- --show-output
-      - name: TiDB log
+      - name: Database server logs
         if: failure()
-        run: docker logs tidb 2>&1 | tail -100
+        run: |
+          docker logs tidb 2>&1 | tail -100
+          docker logs mssql 2>&1 | tail -100
 
   test-windows:
     runs-on: windows-2025

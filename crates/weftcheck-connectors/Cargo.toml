@@ -14,6 +14,7 @@ weftcheck-core.workspace = true
 weftcheck-postgres.workspace = true
 weftcheck-mysql.workspace = true
 weftcheck-sqlite.workspace = true
+weftcheck-mssql.workspace = true
 
 [dev-dependencies]
 weftcheck-testkit.workspace = true
