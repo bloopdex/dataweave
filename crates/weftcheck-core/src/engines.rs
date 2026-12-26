@@ -175,7 +175,7 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 7] = [
+    pub const ALL: [Engine; 8] = [
         Engine::Postgres,
         Engine::Mysql,
         Engine::Mariadb,
@@ -183,6 +183,7 @@ impl Engine {
         Engine::Cockroach,
         Engine::Tidb,
         Engine::Mssql,
+        Engine::Mongodb,
     ];
 
     pub fn descriptor(self) -> &'static Descriptor {
@@ -464,6 +465,62 @@ pub static DESCRIPTORS: &[Descriptor] = &[
             "xml, sql_variant, geography, geometry, hierarchyid and rowversion are Opaque: usable only through text()",
         ],
     },
+    Descriptor {
+        engine: Engine::Mongodb,
+        name: "mongodb",
+        display: "MongoDB",
+        family: Family::Document,
+        connector: "weftcheck-mongodb",
+        tested_versions: "8.0 (single-node replica set)",
+        source: Support::Limited,
+        destination: Support::Limited,
+        addressing: Addressing::Server {
+            schemes: &["mongodb://"],
+            default_port: 27017,
+            schema_is_database: true,
+            default_schema: "",
+            ledger: Ledger::DestinationSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            foreign_keys: false,
+            snapshot: Snapshot::Bounded(
+                "a snapshot read session, consistent within the server's snapshot history window \
+                 (minSnapshotHistoryWindowInSeconds, 300 s by default)",
+            ),
+            invariant_queries: false,
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: Some(mongodb_range),
+        },
+        source_privileges: "the read role on the database (find and listCollections)",
+        destination_privileges: "find and insert on the mapped collections; find, insert and createCollection on the \
+                                 weftcheck_* ledger collections; update and remove on weftcheck_lock (a custom role: \
+                                 docs/connectors/mongodb.md)",
+        mapping: Some(
+            "a database is a schema and a collection a table (ADR-012). Columns come from the collection's $jsonSchema \
+             validator: _id is the key; each top-level property with one BSON type is a typed column; every other \
+             field is carried in the Json column `document`. object and array fields are Json.",
+        ),
+        limitations: &[
+            "a replica set or sharded cluster is required (transactions and snapshot reads): a standalone server is \
+             refused",
+            "destination collections must exist with a validator that declares _id, at validationLevel strict and \
+             validationAction error (E121)",
+            "sources are read in _id order: source_key must be _id",
+            "BSON dates have millisecond precision, and there is no date-only or time type: write dates and times as \
+             strings with text()",
+            "the order of fields inside nested objects is not preserved (Weftcheck's JSON objects are unordered)",
+            "validator rules other than bsonType, required, enum and maxLength are enforced by the server when a batch \
+             commits: a violating row stops the run with nothing of its batch written",
+            "foreign keys do not exist: relationships come from ref() and are verified with $lookup",
+            "[[invariant]] queries cannot run on MongoDB (E009)",
+            "mongodb+srv:// and URL options are not supported; the user authenticates against the URL's database",
+        ],
+    },
 ];
 
 /// An evaluated engine that is not implemented (docs/3.0/database-research.md).
@@ -501,13 +558,6 @@ pub static CANDIDATES: &[Candidate] = &[
         "yugabytedb",
         "YugabyteDB",
         Relational,
-        Planned,
-        "connector in development for 3.0",
-    ),
-    c(
-        "mongodb",
-        "MongoDB",
-        Document,
         Planned,
         "connector in development for 3.0",
     ),
@@ -764,6 +814,85 @@ pub fn mssql_range(c: &Column, v: &Value) -> Option<&'static str> {
     }
 }
 
+/// What BSON cannot hold, by the column's BSON type (its `native`). JSON numbers must read back as the same number:
+/// an integer fits 64 bits, any other number is a double that prints back the same (ADR-012). Extended JSON
+/// wrappers (objects with `$` keys) are checked by the connector when it converts them.
+pub fn mongodb_range(c: &Column, v: &Value) -> Option<&'static str> {
+    match (c.native.as_str(), v) {
+        ("objectId", Value::Text(s))
+            if s.len() != 24 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Some("an ObjectId is 24 lowercase hexadecimal digits")
+        }
+        ("decimal", Value::Decimal(Dec::Finite(d))) => {
+            let (digits, exp) = d.normalized().as_bigint_and_exponent();
+            let len = digits.magnitude().to_string().len();
+            // value = digits × 10^-exp; decimal128 holds 34 digits with exponents -6176 ..= 6111.
+            (len > 34 || -exp < -6176 || -exp + (len as i64 - 1) > 6111 + 33)
+                .then_some("decimal128 holds 34 significant digits within its exponent range: storing it would round")
+        }
+        (_, Value::TimestampTz(Bounded::Infinity | Bounded::NegInfinity)) => Some("BSON dates have no infinity"),
+        ("object" | "document", Value::Json(j)) if is_ejson_scalar(j) => {
+            Some("an Extended JSON scalar (such as {\"$numberLong\": …}) is not an object")
+        }
+        ("object", Value::Json(j)) if !j.is_object() => Some("the field's bsonType is object"),
+        ("array", Value::Json(j)) if !j.is_array() => Some("the field's bsonType is array"),
+        ("document", Value::Json(j)) if !j.as_object().is_some_and(|o| !o.is_empty()) => {
+            Some("`document` holds a non-empty JSON object of the other fields (an empty one reads back as NULL)")
+        }
+        (_, Value::Json(j)) => json_numbers(j),
+        _ => None,
+    }
+}
+
+/// A one-key object naming an Extended JSON v2 type: a BSON scalar, not a document.
+fn is_ejson_scalar(j: &serde_json::Value) -> bool {
+    const KEYS: [&str; 16] = [
+        "$numberInt",
+        "$numberLong",
+        "$numberDouble",
+        "$numberDecimal",
+        "$date",
+        "$oid",
+        "$binary",
+        "$uuid",
+        "$regularExpression",
+        "$timestamp",
+        "$minKey",
+        "$maxKey",
+        "$symbol",
+        "$code",
+        "$dbPointer",
+        "$undefined",
+    ];
+    j.as_object()
+        .is_some_and(|o| o.len() == 1 && o.keys().all(|k| KEYS.contains(&k.as_str())))
+}
+
+fn json_numbers(j: &serde_json::Value) -> Option<&'static str> {
+    use std::str::FromStr;
+    match j {
+        serde_json::Value::Number(n) => {
+            let s = n.to_string();
+            let d = bigdecimal::BigDecimal::from_str(&s).ok()?;
+            if d.is_integer() {
+                i64::try_from(d.with_scale(0).into_bigint_and_exponent().0)
+                    .err()
+                    .map(|_| "a JSON integer beyond 64 bits has no BSON type: write it as {\"$numberDecimal\": \"…\"}")
+            } else {
+                let f = s.parse::<f64>().ok().filter(|f| f.is_finite());
+                let same = f.and_then(|f| bigdecimal::BigDecimal::from_str(&f.to_string()).ok()) == Some(d);
+                (!same).then_some("a JSON number a double cannot hold exactly: write it as {\"$numberDecimal\": \"…\"}")
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().find_map(json_numbers),
+        // An Extended JSON wrapper: the connector converts and checks it.
+        serde_json::Value::Object(o) if o.keys().any(|k| k.starts_with('$')) => None,
+        serde_json::Value::Object(o) => o.values().find_map(json_numbers),
+        _ => None,
+    }
+}
+
 /// MySQL's and MariaDB's documented ranges (DATE, DATETIME, TIMESTAMP), and the values they cannot store at all.
 /// TIMESTAMP is checked against the 2038 limit for both, though MariaDB 11.5+ goes further: one rule, the safe one.
 pub fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
@@ -841,6 +970,55 @@ mod tests {
         assert!(mssql_range(&col("varbinary(4)"), &Value::Bytes(vec![1, 2])).is_none());
         assert!(mssql_range(&col("float"), &Value::Float(f64::NAN)).is_some());
         assert!(mssql_range(&col("time(6)"), &Value::Time(86_400_000_000)).is_some());
+    }
+
+    #[test]
+    fn mongodb_refuses_what_bson_would_change() {
+        let col = |native: &str| Column {
+            name: "c".into(),
+            ty: CanonicalType::Opaque,
+            native: native.into(),
+            nullable: true,
+            default: None,
+            identity: None,
+            generated: false,
+            sequence: None,
+            unsigned: false,
+            fraction_digits: None,
+        };
+        let json = |s: &str| Value::Json(crate::model::value::parse_json(s).unwrap());
+        let dec = |s: &str| Value::Decimal(Dec::Finite(s.parse().unwrap()));
+        let bad = |n: &str, v: Value| mongodb_range(&col(n), &v).is_some();
+        assert!(!bad("objectId", Value::Text("65a1b2c3d4e5f60718293a4b".into())));
+        assert!(bad("objectId", Value::Text("65A1B2C3D4E5F60718293A4B".into())));
+        assert!(bad("objectId", Value::Text("65a1".into())));
+        assert!(!bad("decimal", dec("1234567890123456789012345678901234")));
+        assert!(bad("decimal", dec("12345678901234567890123456789012345")));
+        assert!(
+            !bad("decimal", dec("1.500000000000000000000000000000000000000")),
+            "trailing zeros are exact"
+        );
+        assert!(!bad("decimal", dec("1E-6176")));
+        assert!(bad("decimal", dec("1E-6177")));
+        assert!(bad("date", Value::TimestampTz(Bounded::Infinity)));
+        assert!(bad("object", json("[1]")));
+        assert!(bad("object", json(r#"{"$numberLong": "5"}"#)), "a long, not an object");
+        assert!(bad("document", json(r#"{"$date": {"$numberLong": "0"}}"#)));
+        assert!(!bad("array", json("[1]")));
+        assert!(bad("document", json("{}")));
+        assert!(bad("document", json("3")));
+        assert!(!bad("document", json(r#"{"a": 1}"#)));
+        // Numbers: 64-bit integers and doubles that print back the same.
+        assert!(!bad(
+            "object",
+            json(r#"{"a": 9223372036854775807, "b": 0.1, "c": 2.0}"#)
+        ));
+        assert!(bad("object", json(r#"{"a": 9223372036854775808}"#)));
+        assert!(bad("array", json("[0.10000000000000000555]")));
+        assert!(!bad(
+            "object",
+            json(r#"{"a": {"$numberDecimal": "0.10000000000000000555"}}"#)
+        ));
     }
 
     #[test]

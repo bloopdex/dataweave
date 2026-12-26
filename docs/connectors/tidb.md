@@ -7,7 +7,7 @@
 | Tested against | 8.5.8 (`pingcap/tidb` container pinned by digest, single `tidb-server` on its embedded storage), in CI on Linux |
 | Source | supported |
 | Destination | supported |
-| Paths | to and from PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB and TiDB (docs/compatibility.md) |
+| Paths | to and from every engine in docs/compatibility.md, itself included (MongoDB with limitations) |
 
 TiDB publishes no Windows build, so the TiDB suites run only on Linux. On another machine, start the same container
 (the command is in `.github/workflows/ci.yml`, job `test-linux`, with `ci/tidb.toml`) and set

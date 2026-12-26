@@ -7,7 +7,7 @@
 | Tested against | 26.4.3, secure mode (TLS, password authentication), locally on Windows and in CI on Linux and Windows |
 | Source | supported |
 | Destination | supported |
-| Paths | to and from PostgreSQL, MySQL, MariaDB, SQLite and CockroachDB (docs/compatibility.md) |
+| Paths | to and from every engine in docs/compatibility.md, itself included (MongoDB with limitations) |
 
 ## Connecting
 

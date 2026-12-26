@@ -89,6 +89,7 @@ instead, and CI sets every one, so a missing database never passes silently.
 | TiDB | `WEFTCHECK_TIDB_URL` (`root@host:port`), `WEFTCHECK_REQUIRE_TIDB=1` | an existing server only (no Windows build): CI starts `pingcap/tidb:v8.5.8`, pinned by digest, with `ci/tidb.toml` (self-signed TLS), on Linux. The testkit turns on `tidb_enable_check_constraint`. |
 | SQL Server | `WEFTCHECK_MSSQL_URL` (`sa@host:port`), `WEFTCHECK_MSSQL_SA_PASSWORD`, `WEFTCHECK_REQUIRE_MSSQL=1` | an existing server only: CI starts SQL Server 2022 CU27 (Developer edition), pinned by digest, with a password generated and masked for the job. The testkit creates each database with a UTF-8 collation and snapshot isolation, and a least-privilege login. |
 | CockroachDB | `WEFTCHECK_CRDB_BIN` (the directory holding `cockroach`), `WEFTCHECK_REQUIRE_CRDB=1` | a secure-mode single node with its own CA; root works through `cockroach sql` with a client certificate, and tests connect as a password user over TLS. CI downloads the official binary and checks a pinned SHA-256. |
+| MongoDB | `WEFTCHECK_MONGOD_BIN` (the directory holding `mongod`), `WEFTCHECK_REQUIRE_MONGODB=1` | a single-node replica set (`rs0`) with a key file, authentication and TLS from its own RSA CA, started in a temporary directory. The root user is created through the localhost exception, and tests connect as a least-privilege user. CI downloads the official build (Linux and Windows) and checks a pinned SHA-256. |
 
 Per-connector suites:
 - `weftcheck-cli/tests/cockroach.rs`, through the real binary, covers:

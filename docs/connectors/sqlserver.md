@@ -7,7 +7,7 @@
 | Tested against | SQL Server 2022 CU27, Developer edition (`mcr.microsoft.com/mssql/server`, pinned by digest), in CI on Linux |
 | Source | supported |
 | Destination | supported |
-| Paths | to and from PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB and SQL Server (docs/compatibility.md) |
+| Paths | to and from every engine in docs/compatibility.md, itself included (MongoDB with limitations) |
 
 SQL Server cannot be started from a directory of binaries the way the other test servers are. The suites run
 against the Linux container in CI. To run them elsewhere, start the same image (the command is in

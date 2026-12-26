@@ -500,6 +500,23 @@ fn prepare<'a>(cx: &mut Ctx, t: &'a TargetSpec, source: &'a Dataset, dest: &'a D
         );
         ok = false;
     }
+    if dest.engine == Engine::Mongodb && !dst.strict {
+        cx.err(
+            "E121",
+            &t.table,
+            0,
+            format!(
+                "MongoDB collection {:?} has no enforced validator that declares _id",
+                dst.name
+            ),
+            Some(
+                "Weftcheck writes only to a declared shape (ADR-012): add a $jsonSchema validator with _id among its \
+                 properties, validationLevel strict and validationAction error"
+                    .into(),
+            ),
+        );
+        ok = false;
+    }
 
     // Source key.
     let names: Vec<(String, &Located<String>)> = match &t.source_key {
