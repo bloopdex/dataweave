@@ -847,6 +847,32 @@ pub const FUNCTIONS: &[&str] = &[
     "ref",
 ];
 
+/// The functions that take exactly one argument: what the mapper offers to apply to a column.
+pub const ONE_ARGUMENT: &[&str] = &[
+    "lower",
+    "upper",
+    "trim",
+    "ltrim",
+    "rtrim",
+    "length",
+    "abs",
+    "text",
+    "int",
+    "decimal",
+    "float",
+    "bool",
+    "uuid",
+    "date",
+    "timestamp",
+    "timestamptz",
+    "assume_utc",
+    "to_utc",
+    "epoch_ms",
+    "from_epoch_ms",
+    "json",
+    "required",
+];
+
 /// The closest candidate by edit distance (for "did you mean" hints), if reasonably close.
 pub fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     candidates
@@ -952,6 +978,24 @@ mod tests {
 
     fn ty(src: &str) -> TypeInfo {
         run(src, None).unwrap_or_else(|e| panic!("{src}: {e:?}")).info
+    }
+
+    #[test]
+    fn one_argument_functions_are_exactly_those_the_checker_accepts_with_one_argument() {
+        for f in FUNCTIONS {
+            // coalesce is variadic: with one argument it is the identity, so it is not offered.
+            // ref takes a target name first, never a column alone.
+            if ["coalesce", "ref"].contains(f) {
+                assert!(!ONE_ARGUMENT.contains(f));
+                continue;
+            }
+            let one = match run(&format!("{f}(id)"), None) {
+                Ok(_) => true,
+                Err(e) => !e.message.contains("argument(s), found"),
+            };
+            assert_eq!(ONE_ARGUMENT.contains(f), one, "{f}");
+        }
+        assert!(ONE_ARGUMENT.iter().all(|f| FUNCTIONS.contains(f)));
     }
 
     fn fails(src: &str, needle: &str) -> CheckError {

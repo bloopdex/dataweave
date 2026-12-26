@@ -6,6 +6,7 @@ import { ApiError, del, get, post, put, type Connection, type Engine } from "../
 import { useAuth } from "../lib/auth";
 import { engineInfo, isFile, isKeyValue, parseKeyspaces, urlExample, useConnectors } from "../lib/connectors";
 import { Card, ConfirmDialog, Empty, EngineLabel, ErrorNote, Field, Loading, Modal, PageHeader, Time } from "../components/ui";
+import { SchemaExplorer } from "../components/SchemaExplorer";
 
 
 interface Form {
@@ -335,11 +336,6 @@ export function Connections() {
   );
 }
 
-interface Schema {
-  namespace: string;
-  tables: { name: string; primary_key: string[]; estimated_rows: number | null; columns: { name: string; type: string; native: string; nullable: boolean }[]; foreign_keys: { name: string; columns: string[]; parent_table: string }[] }[];
-}
-
 export function ConnectionDetail() {
   const { id } = useParams();
   const { can } = useAuth();
@@ -347,7 +343,6 @@ export function ConnectionDetail() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["connections", id], queryFn: () => get<Connection>(`/connections/${id}`) });
   const [showSchema, setShowSchema] = useState(false);
-  const schema = useQuery({ queryKey: ["schema", id], queryFn: () => get<Schema>(`/connections/${id}/schema`), enabled: showSchema && can("operator"), retry: false });
   const [editOpen, setEditOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const remove = useMutation({
@@ -413,59 +408,18 @@ export function ConnectionDetail() {
               <TestButton c={c} />
             </Card>
           )}
-          <Card
-            title="Schema"
-            actions={
-              can("operator") && (
-                <button type="button" className="btn btn-sm" onClick={() => (showSchema ? schema.refetch() : setShowSchema(true))} disabled={schema.isFetching}>
-                  {schema.isFetching && <Loader2 size={14} className="animate-spin" aria-hidden />}
-                  {showSchema ? "Refresh" : "Read schema"}
+          <Card title="Schema explorer">
+            {can("operator") && showSchema ? (
+              <SchemaExplorer id={c.id} engine={c.engine} />
+            ) : can("operator") ? (
+              <div className="space-y-3">
+                <p className="text-sm text-muted">Reads the tables and columns through a read-only session, as Weftcheck models them: names, types, keys and constraints. No values are read.</p>
+                <button type="button" className="btn btn-sm" onClick={() => setShowSchema(true)}>
+                  Read schema
                 </button>
-              )
-            }
-          >
-            {!can("operator") ? (
-              <p className="text-sm text-muted">Reading a schema connects to the database; it needs the operator role.</p>
-            ) : !showSchema ? (
-              <p className="text-sm text-muted">Reads the tables and columns through a read-only session, as Weftcheck models them.</p>
-            ) : schema.error ? (
-              <ErrorNote error={schema.error} />
-            ) : !schema.data ? (
-              <Loading />
-            ) : schema.data.tables.length === 0 ? (
-              <Empty title="No tables" />
-            ) : (
-              <div className="space-y-4">
-                {schema.data.tables.map((t) => (
-                  <details key={t.name} className="rounded-lg border border-border">
-                    <summary className="cursor-pointer px-3 py-2 font-medium">
-                      {t.name} <span className="text-sm font-normal text-muted">· {t.columns.length} columns · key {t.primary_key.join(", ") || "none"}{t.estimated_rows !== null ? ` · ~${t.estimated_rows.toLocaleString()} rows` : ""}</span>
-                    </summary>
-                    <div tabIndex={0} role="region" aria-label="Scrollable table" className="overflow-x-auto border-t border-border">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th scope="col">Column</th>
-                            <th scope="col">Weftcheck type</th>
-                            <th scope="col">Native type</th>
-                            <th scope="col">Nullable</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {t.columns.map((col) => (
-                            <tr key={col.name}>
-                              <td className="font-mono text-xs">{col.name}</td>
-                              <td className="font-mono text-xs">{col.type}</td>
-                              <td className="font-mono text-xs text-muted">{col.native}</td>
-                              <td>{col.nullable ? "yes" : "no"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </details>
-                ))}
               </div>
+            ) : (
+              <p className="text-sm text-muted">Reading a schema connects to the database; it needs the operator role.</p>
             )}
           </Card>
         </div>

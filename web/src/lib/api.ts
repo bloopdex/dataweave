@@ -376,3 +376,36 @@ export interface AdvisorCheck {
   diagnostics: Diagnostic[];
   message?: string;
 }
+
+export interface SchemaColumn {
+  name: string;
+  type: string;
+  native: string;
+  nullable: boolean;
+  default: string | null;
+  identity: boolean;
+  generated: boolean;
+}
+
+export interface SchemaTable {
+  name: string;
+  primary_key: string[];
+  uniques: string[][];
+  estimated_rows: number | null;
+  columns: SchemaColumn[];
+  foreign_keys: { name: string; columns: string[]; parent_table: string; parent_columns: string[] }[];
+}
+
+/** GET /connections/{id}/schema?q=&offset=&limit=: one page of the tables matching `q` (metadata, never values). */
+export interface Schema {
+  engine: string;
+  namespace: string;
+  total: number;
+  matched: number;
+  offset: number;
+  limit: number;
+  tables: SchemaTable[];
+}
+
+export const schemaPath = (id: number | string, q = "", offset = 0, limit = 50) =>
+  `/connections/${id}/schema?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`;

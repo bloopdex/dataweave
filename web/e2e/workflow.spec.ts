@@ -59,8 +59,16 @@ test("an administrator migrates and verifies from the dashboard", async ({ page 
   await page.getByRole("link", { name: "shop", exact: true }).click();
   await page.getByRole("button", { name: "Test connection" }).click();
   await expect(page.getByText(/Connected: 1 tables/)).toBeVisible();
+  // The explorer: metadata through a read-only session, searched and paged on the server.
   await page.getByRole("button", { name: "Read schema" }).click();
+  await expect(page.getByText("1–1 of 1 tables")).toBeVisible();
+  await page.getByLabel("Find tables").fill("nomatch");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByText('No table matches "nomatch"')).toBeVisible();
+  await page.getByLabel("Find tables").fill("CUST");
+  await page.getByRole("button", { name: "Search" }).click();
   await page.getByText(/^customers/).click();
+  await axe(page, "schema explorer");
   await expect(page.getByRole("cell", { name: "password_hash" })).toBeVisible(); // columns, never values
   await axe(page, "connection detail");
 
@@ -80,9 +88,13 @@ test("an administrator migrates and verifies from the dashboard", async ({ page 
   await editor.fill(body);
   await page.getByRole("button", { name: "Plan (dry run)" }).click();
   await expect(page.getByText(/E109 source column customers.password_hash/)).toBeVisible();
-  await editor.fill(body.replace(/(from = "customers".*)/, "$1\nignore = [\"password_hash\"]"));
+  // The column mapper writes the target (same-name columns, password_hash ignored) and plans it.
+  await page.getByLabel("Destination table", { exact: true }).selectOption("customers");
+  await page.getByLabel("Source table", { exact: true }).selectOption("customers");
+  await expect(page.getByLabel("Value for email")).toHaveValue("col:email");
+  await page.getByRole("button", { name: "Write the customers target into the mapping" }).click();
+  await expect(editor).toHaveValue(/ignore = \["password_hash"\]/);
   await expect(page.getByText("Valid syntax and structure")).toBeVisible();
-  await page.getByRole("button", { name: "Plan (dry run)" }).click();
   await expect(page.getByText("Nothing was written.")).toBeVisible();
   await page.getByRole("button", { name: "Preview 10 rows" }).click();
   await expect(page.getByText("customer1@example.com").first()).toBeVisible();

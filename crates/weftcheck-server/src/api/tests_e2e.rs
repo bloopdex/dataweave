@@ -393,6 +393,87 @@ async fn the_dashboard_api_end_to_end() {
         )
         .unwrap();
     assert_eq!(ledger_tables, 0, "the advisor check writes nothing");
+
+    // ---- the explorer: metadata only, searched and paged on the server
+    t.sqlite("src.db")
+        .execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer INTEGER REFERENCES customers(id));")
+        .unwrap();
+    let r = t
+        .req(
+            &admin,
+            "GET",
+            &format!("/api/v1/connections/{src_id}/schema?limit=1"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let s = r.json();
+    assert_eq!(
+        (s["total"].as_u64(), s["matched"].as_u64(), s["limit"].as_u64()),
+        (Some(2), Some(2), Some(1)),
+        "{s}"
+    );
+    assert_eq!(s["tables"].as_array().unwrap().len(), 1);
+    assert_eq!(s["engine"], "sqlite");
+    let r = t
+        .req(
+            &admin,
+            "GET",
+            &format!("/api/v1/connections/{src_id}/schema?q=ORD&offset=0"),
+            None,
+        )
+        .await;
+    let s = r.json();
+    assert_eq!(s["matched"], 1, "{s}");
+    assert_eq!(s["tables"][0]["name"], "orders");
+    assert_eq!(s["tables"][0]["foreign_keys"][0]["parent_table"], "customers");
+    let r = t
+        .req(&anon, "GET", &format!("/api/v1/connections/{src_id}/schema"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    // ---- the mapper: functions from the core, blocks written and placed by the server
+    let f = t.req(&anon, "GET", "/api/v1/functions", None).await.json();
+    assert!(f["one_argument"].as_array().unwrap().contains(&json!("lower")), "{f}");
+    let body =
+        "version = 1\n\n[[target]]\ntable = \"customers\"\nfrom = \"customers\"\n[target.columns]\nid = \"id\"\n";
+    let r = t
+        .req(
+            &admin,
+            "POST",
+            "/api/v1/mapping/target",
+            Some(json!({"body": body, "table": "customers", "from": "customers", "ignore": ["password_hash"],
+                "columns": [{"name": "id", "column": "id"}, {"name": "email", "column": "email", "function": "lower"}]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let new_body = r.json()["body"].as_str().unwrap().to_string();
+    assert_eq!(new_body.matches("[[target]]").count(), 1, "{new_body}");
+    assert!(new_body.contains("email = \"lower(email)\""), "{new_body}");
+    let r = t
+        .req(
+            &admin,
+            "POST",
+            "/api/v1/mapping/target",
+            Some(json!({"body": body, "table": "customers", "from": "customers", "columns": [{"name": "id", "column": "id", "function": "substr"}]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+    assert!(r.text.contains("not a one-argument function"), "{}", r.text);
+    let r = t
+        .req(
+            &admin,
+            "POST",
+            "/api/v1/mapping/target",
+            Some(json!({"body": "[source]\nengine = \"sqlite\"", "table": "x", "from": "x", "columns": []})),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::BAD_REQUEST,
+        "a body may not name connections: {}",
+        r.text
+    );
     let p = t
         .req(
             &admin,

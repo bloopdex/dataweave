@@ -154,6 +154,26 @@ It sets the password, unlocks and enables the account, ends its sessions, and wr
   manual: recreate the items through the dashboard or the API. To back up everything, copy the data directory
   while the server is stopped, and keep `secret.key` apart.
 
+## Schema explorer and column mapper
+
+- **Schema explorer** (connection page, Operator): reads the tables through a read-only session and shows each
+  one's columns. For every column it shows the Weftcheck type, the native type, nullability, the default, and
+  whether it is a key, identity or generated column. It also shows unique constraints, foreign keys and the
+  estimated row count. It shows metadata only and never reads a value. Search and paging run on the server, 25
+  tables a page. For MongoDB, Redis and Valkey, the engine's own description of how it is read as tables
+  (collections and validators, keyspaces) appears above the list.
+  - Discovery reads the whole catalog for each page, so a very large schema is slow to page but never sent whole.
+  - A refused read shows the database's error and the privileges the engine needs.
+- **Column mapper** (Studio, Operator): choose a destination table and a source table. For each destination
+  column, choose a source column, optionally through a one-argument function (the list comes from
+  `GET /functions`), or write an expression.
+  - Columns that must get a value (NOT NULL, without a default, identity or generation) are marked.
+  - The server writes the `[[target]]` block, replaces that table's block in the mapping, and the dry run
+    follows at once.
+  - The planner judges the result: missing values, type conversions (each shown in the plan), lossy changes,
+    unread source columns (E109) and keys that are not provably one-to-one (W103). Nothing is saved until you save
+    the mapping.
+
 ## Ecosystem and compatibility advisor
 
 - **Ecosystem** lists the engines this server can read and write: family, source and destination support,

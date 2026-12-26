@@ -92,6 +92,15 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   what each CI job requires, and runs one engine, several, or every configured one with its `REQUIRE` variable
   set. A missing required engine fails (exit 2), and skipped tests are listed as not covered, never counted.
   CI runs `shellcheck` on it and a test that keeps its table in step with `Engine::ALL`.
+- Dashboard: the connection page's schema view is now a **schema explorer**. Search and paging run on the server:
+  `GET /api/v1/connections/{id}/schema` takes `q`, `offset` and `limit` (default 50, at most 200) and adds
+  `total`, `matched` and `engine`. The change is additive, but a schema of more than 50 tables now comes a page at
+  a time. The explorer shows uniques, foreign keys, defaults, and identity and generated columns. It reads no
+  values.
+- Dashboard: the Studio's **column mapper** builds a `[[target]]` block from the two schemas: a source column,
+  a one-argument function of one, or an expression for each destination column, with required columns marked.
+  `POST /api/v1/mapping/target` writes the block into the mapping, and the dry run follows. `GET /api/v1/functions`
+  lists the expression functions from the core.
 
 ### Fixed
 - Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"
