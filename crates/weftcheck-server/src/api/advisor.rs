@@ -47,7 +47,9 @@ async fn check(State(s): State<Shared>, a: Auth, Body(r): Body<CheckReq>) -> Api
     };
     let advice = compat::advise(engine(&src.fields.engine)?, engine(&dst.fields.engine)?);
     if advice["status"] == "refused" {
-        return Ok(Json(json!({ "advice": advice, "draft": null, "plan": null, "diagnostics": [] })));
+        return Ok(Json(
+            json!({ "advice": advice, "draft": null, "plan": null, "diagnostics": [] }),
+        ));
     }
     let (sep, dep) = (
         specs::endpoint(&s.vault, &s.settings.data_dir, &src)?,

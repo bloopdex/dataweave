@@ -109,6 +109,8 @@ unless a row says otherwise.
 | `GET /overview` | viewer | Counts, 30-day job outcomes, rows written, 14-day daily series, recent jobs, next schedule |
 | `GET /system` | viewer | Version, uptime, job slots, state database size |
 | `GET /connectors` | none | Engines with their declared capabilities, the evaluated candidates and the tested matrix (same as `weftcheck connectors --json`, format `weftcheck.connectors/v1`) |
+| `GET /connectors/{source}/{destination}` | none | What a path keeps and loses: status or refusal (E003), evidence, notes, guarantees (`kept`, `limited`, `lost`), configuration, privileges, limitations and tested alternatives. Same as `weftcheck connectors SOURCE DEST --json`, format `weftcheck.advice/v1`; 404 for an unknown engine |
+| `POST /advisor/check` | operator | `{source_id, destination_id}`: reads both saved connections through read-only sessions, drafts a same-name mapping, and compiles it. Returns `advice`, `draft` (`body`, `matched`, unmatched tables, `skipped_columns`), and `plan` or `diagnostics`. Writes nothing to either database |
 | `GET /audit` | admin | The audit log, paginated |
 | `GET /settings` | admin | Effective settings and transport; HTTPS is reported only as far as the server knows it |
 | `GET /backup` | admin | Connections without passwords, migrations and schedules |

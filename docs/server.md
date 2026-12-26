@@ -154,6 +154,23 @@ It sets the password, unlocks and enables the account, ends its sessions, and wr
   manual: recreate the items through the dashboard or the API. To back up everything, copy the data directory
   while the server is stopped, and keep `secret.key` apart.
 
+## Ecosystem and compatibility advisor
+
+- **Ecosystem** lists the engines this server can read and write: family, source and destination support,
+  connector version, tested versions and limitations. It also shows the tested path matrix and the engines that are
+  not available, with the server's reason. Search and the family filter apply to both lists. Every count is taken
+  from `GET /connectors`; the page holds no engine list of its own. Selecting an engine opens its capabilities,
+  privileges, mapping, limitations and paths.
+- **Compatibility advisor**: choose a source and a destination engine to see what the path keeps and loses
+  (`GET /connectors/{source}/{destination}`). Select the guarantees you require to see which of them this path does
+  not keep. A refused pair shows the planner's own refusal (E003) and the tested alternatives.
+- **Check with saved connections** (Operator) reads both schemas through read-only sessions and drafts a mapping of
+  same-name tables and columns. The draft maps a single-column key across a rename, such as MongoDB `_id` to `id`,
+  and lists source columns it does not read in `ignore`. The real planner then compiles the draft. The page shows the
+  planner's diagnostics or its warnings, such as W103 for keys that are not provably one-to-one, and every lossy
+  conversion. **Create migration from this draft** saves it as a new migration for the Studio. Nothing is written
+  to either database (tested).
+
 ## Health
 
 - `GET /healthz`: the process answers.

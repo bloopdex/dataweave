@@ -292,13 +292,19 @@ pub fn advise(source: Engine, destination: Engine) -> serde_json::Value {
             g(
                 "Atomic batches",
                 "kept",
-                format!("each batch's rows and its ledger record commit together in {}", d.display),
+                format!(
+                    "each batch's rows and its ledger record commit together in {}",
+                    d.display
+                ),
             )
         } else {
             g(
                 "Atomic batches",
                 "limited",
-                format!("{} has no transaction for a batch; see its limitations for what replaces it", d.display),
+                format!(
+                    "{} has no transaction for a batch; see its limitations for what replaces it",
+                    d.display
+                ),
             )
         },
         if dc.resume {
@@ -308,7 +314,11 @@ pub fn advise(source: Engine, destination: Engine) -> serde_json::Value {
                 "an interrupted run resumes after its last committed batch".into(),
             )
         } else {
-            g("Resume", "lost", format!("{} cannot resume an interrupted run", d.display))
+            g(
+                "Resume",
+                "lost",
+                format!("{} cannot resume an interrupted run", d.display),
+            )
         },
         if dc.exclusive_lock {
             g(
@@ -317,11 +327,7 @@ pub fn advise(source: Engine, destination: Engine) -> serde_json::Value {
                 "a second run against the destination is refused while one holds the lock".into(),
             )
         } else {
-            g(
-                "One run at a time",
-                "lost",
-                format!("{} has no run lock", d.display),
-            )
+            g("One run at a time", "lost", format!("{} has no run lock", d.display))
         },
         snapshot("Source", s),
         snapshot("Destination", d),
@@ -373,12 +379,40 @@ pub fn advise(source: Engine, destination: Engine) -> serde_json::Value {
         },
     ];
     let r = d.rules;
+    guarantees.push(if r.binary_key_equality {
+        g(
+            "Distinct keys",
+            "kept",
+            format!(
+                "{} compares keys byte for byte; a key mapping not provably one-to-one is warned (W103), and a second \
+                 row with an existing key is refused, never overwritten",
+                d.display
+            ),
+        )
+    } else {
+        g(
+            "Distinct keys",
+            "limited",
+            format!(
+                "{} compares text keys by collation (case, trailing spaces): distinct source keys can be one \
+                 destination key. Text keys are warned (W103); the second row is refused, never overwritten, and the \
+                 run stops at that batch",
+                d.display
+            ),
+        )
+    });
     let mut values = Vec::new();
     if r.uuid_as_bytes {
-        values.push(format!("{} has no UUID type: UUIDs are written as 16 bytes into a binary column", d.display));
+        values.push(format!(
+            "{} has no UUID type: UUIDs are written as 16 bytes into a binary column",
+            d.display
+        ));
     }
     if r.text_refuses_nul {
-        values.push(format!("{} text cannot hold NUL characters: such values are row errors", d.display));
+        values.push(format!(
+            "{} text cannot hold NUL characters: such values are row errors",
+            d.display
+        ));
     }
     if r.range.is_some() {
         values.push(format!(
@@ -458,7 +492,10 @@ mod tests {
                     .iter()
                     .map(|g| g["level"].as_str().unwrap())
                     .collect();
-                assert!(levels.iter().all(|l| ["kept", "limited", "lost"].contains(l)), "{levels:?}");
+                assert!(
+                    levels.iter().all(|l| ["kept", "limited", "lost"].contains(l)),
+                    "{levels:?}"
+                );
             }
         }
         // A key-value destination has no snapshot: the advice says so rather than promising one.
@@ -481,6 +518,18 @@ mod tests {
                 .contains(&serde_json::json!("mysql"))
         );
         assert_eq!(advise(Engine::Postgres, Engine::Mysql)["status"], "supported");
+        // Collation-compared keys are a stated limit, from the descriptor (W103).
+        let keys = |d: Engine| {
+            advise(Engine::Postgres, d)["guarantees"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|g| g["topic"] == "Distinct keys")
+                .unwrap()["level"]
+                .clone()
+        };
+        assert_eq!(keys(Engine::Mysql), "limited");
+        assert_eq!(keys(Engine::Sqlite), "kept");
     }
 
     /// docs/compatibility.md's table is a rendering of MATRIX: every engine as a row and a column, "—" exactly for

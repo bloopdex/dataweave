@@ -721,7 +721,11 @@ fn a_draft_maps_same_names_and_compiles() {
     let src = source();
     let mut dst = source();
     dst.engine = Engine::Sqlite;
-    let mut odd = table("Odd Table", vec![col("id", int(32), false), col("the value", text(None), true)], &["id"]);
+    let mut odd = table(
+        "Odd Table",
+        vec![col("id", int(32), false), col("the value", text(None), true)],
+        &["id"],
+    );
     odd.columns.push(col("has`tick", text(None), true));
     let mut odd_src = odd.clone();
     odd_src.columns.retain(|c| c.name != "has`tick");
@@ -729,7 +733,8 @@ fn a_draft_maps_same_names_and_compiles() {
     dst.tables.insert(odd.name.clone(), odd);
     let mut src2 = src.clone();
     src2.tables.insert(odd_src.name.clone(), odd_src);
-    src2.tables.insert("extra".into(), table("extra", vec![col("id", int(32), false)], &["id"]));
+    src2.tables
+        .insert("extra".into(), table("extra", vec![col("id", int(32), false)], &["id"]));
     let d = draft::draft(&src2, &dst);
     assert_eq!(d.unmatched_source, ["extra"]);
     assert!(d.unmatched_destination.is_empty());

@@ -47,10 +47,7 @@ fn toml_string(s: &str) -> String {
 /// A column reference in the expression language, or `None` if the name cannot be written.
 fn column_ref(name: &str) -> Option<String> {
     const WORDS: &[&str] = &["and", "or", "not", "is", "null", "true", "false"];
-    let plain = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    let plain = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !WORDS.contains(&name);
     if plain {
@@ -63,7 +60,12 @@ fn column_ref(name: &str) -> Option<String> {
 }
 
 fn target(out: &mut String, dst: &Table, src: &Table, skipped: &mut Vec<String>) {
-    let _ = writeln!(out, "\n[[target]]\ntable = {}\nfrom = {}", toml_string(&dst.name), toml_string(&src.name));
+    let _ = writeln!(
+        out,
+        "\n[[target]]\ntable = {}\nfrom = {}",
+        toml_string(&dst.name),
+        toml_string(&src.name)
+    );
     let mut used = Vec::new();
     let mut lines = Vec::new();
     for c in &dst.columns {

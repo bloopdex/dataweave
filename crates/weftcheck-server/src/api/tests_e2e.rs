@@ -361,14 +361,21 @@ async fn the_dashboard_api_end_to_end() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.json()["format"], "weftcheck.advice/v1");
     assert_eq!(r.json()["status"], "supported");
-    assert_eq!(t.req(&anon, "GET", "/api/v1/connectors/redis/postgres", None).await.json()["status"], "refused");
+    assert_eq!(
+        t.req(&anon, "GET", "/api/v1/connectors/redis/postgres", None)
+            .await
+            .json()["status"],
+        "refused"
+    );
     assert_eq!(
         t.req(&anon, "GET", "/api/v1/connectors/nope/sqlite", None).await.status,
         StatusCode::NOT_FOUND
     );
     let check = json!({"source_id": src_id, "destination_id": dst_id});
     assert_eq!(
-        t.req(&anon, "POST", "/api/v1/advisor/check", Some(check.clone())).await.status,
+        t.req(&anon, "POST", "/api/v1/advisor/check", Some(check.clone()))
+            .await
+            .status,
         StatusCode::UNAUTHORIZED
     );
     let r = t.req(&admin, "POST", "/api/v1/advisor/check", Some(check)).await;
@@ -379,7 +386,11 @@ async fn the_dashboard_api_end_to_end() {
     assert_eq!(c["plan"]["format"], "weftcheck.plan/v1", "{c}");
     let ledger_tables: i64 = t
         .sqlite("dst.db")
-        .query_row("SELECT count(*) FROM sqlite_master WHERE name LIKE 'weftcheck%'", [], |r| r.get(0))
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name LIKE 'weftcheck%'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(ledger_tables, 0, "the advisor check writes nothing");
     let p = t
