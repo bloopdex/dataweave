@@ -1,0 +1,12 @@
+# Architecture decision records
+
+| ADR | Decision | Status |
+|---|---|---|
+| [001](001-name-weftcheck.md) | Rename DataWeave to Weftcheck | accepted |
+| [002](002-rust.md) | Rust, CLI over an embeddable library | accepted |
+| [003](003-spec-as-oracle.md) | The specification is the verification oracle; one canonical model | accepted |
+| [004](004-toml-and-expression-language.md) | TOML specifications with a total expression language | accepted |
+| [005](005-ledger-in-destination.md) | Append-only ledger in the destination; effectively-once batches | accepted |
+| [006](006-verification-algorithm.md) | Keyed bucketed multiset hashing with drill-down | accepted |
+| [007](007-conversion-rules.md) | Implicit conversions only when total, deterministic and lossless | accepted |
+| [008](008-no-ddl-no-destructive-statements.md) | No DDL, no destructive statements | accepted |
