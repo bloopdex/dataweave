@@ -28,9 +28,10 @@ portable Windows binaries:
 - MongoDB, which has a Windows zip.
 
 Every other engine is tested only in CI, on Linux runners with the vendor's official container images. CI is the
-authoritative evidence for all of them. `ci/engines.sh` starts the same containers on any Linux machine with
-Docker, as the reproducible local procedure. In CI the tests run with `WEFTCHECK_REQUIRE_*` set, so a missing
-server fails the job instead of skipping.
+authoritative evidence for all of them. To reproduce a run locally, start a server with the image and digest that
+`.github/workflows/ci.yml` pins, set its variables, and run `ci/engines.sh run ENGINE` (docs/testing.md). The script
+does not start servers. In CI the tests run with `WEFTCHECK_REQUIRE_*` set, so a missing server fails the job
+instead of skipping.
 
 ## Relational
 

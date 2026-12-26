@@ -88,6 +88,10 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - Dashboard: **Ecosystem** (engines, the tested matrix and the engines not available, with search and a family
   filter, all from `GET /connectors`), engine details, and the **Compatibility advisor** (advice, required
   guarantees, a check with saved connections, and "create migration from this draft").
+- `ci/engines.sh` (docs/testing.md): lists the engines and whether this machine is configured for each, shows
+  what each CI job requires, and runs one engine, several, or every configured one with its `REQUIRE` variable
+  set. A missing required engine fails (exit 2), and skipped tests are listed as not covered, never counted.
+  CI runs `shellcheck` on it and a test that keeps its table in step with `Engine::ALL`.
 
 ### Fixed
 - Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"
