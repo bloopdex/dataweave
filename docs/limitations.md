@@ -1,0 +1,77 @@
+# Limitations (v1.0)
+
+What Weftcheck 1.0 does not do, or does with a stated limit. Each item says what happens if you hit it.
+
+## Scope
+
+- **Engines:** source PostgreSQL only; destinations PostgreSQL and SQLite (STRICT tables only, E119). Only
+  PostgreSQL 18.7 has been tested. Windows is the only tested platform: CI for Linux is configured but has not run.
+- **One source table per target.** No joins, no merging several tables into one, no nesting of child rows.
+- **Insert only.** No upserts, updates or deletes, ever (ADR-008). A new run needs empty destination tables unless
+  `allow_nonempty_destination = true`.
+- **No DDL.** Destination tables must exist. Weftcheck creates only its ledger.
+- **No CDC or incremental sync.** A run copies a table once. Rows a writer adds to the source during or after the copy
+  are not copied. Verification then reports the target as `not_established` (source drift).
+- **No parallelism.** One connection per side, one batch at a time. Throughput figures: [performance.md](performance.md).
+- **Cycles are refused** (E113), including a table referencing itself. Breaking a cycle needs deferred constraints or
+  two passes, which are not in 1.0.
+
+## Mapping language
+
+- **`ref()` needs a single-column destination key** on the referenced target.
+- **A filtered-out or rejected parent:**
+  - children that `ref()` it make the destination's foreign key fail the batch (SQLSTATE 23503, with a hint);
+  - without a destination foreign key, verification reports the reference as dangling.
+
+  Filter the children consistently, or set the reference to NULL with `if()`.
+- **Opaque types** (arrays, ranges, intervals, network, geometric and composite types) can be copied only through
+  `text()`, and compared as text.
+- **Text comparison and ordering** use Unicode code points, which equals PostgreSQL only under the `C` collation.
+  A `filter` with `<` on text can select different rows than the same SQL under another collation.
+- **`lower`/`upper`** use Unicode's full case mapping (`upper('ß')` is `SS`), not the database collation's.
+- **`int()` from text** accepts only ASCII digits with an optional sign. PostgreSQL also accepts surrounding spaces
+  and `_` separators.
+- **No division**, no regular expressions, no date arithmetic beyond `epoch_ms`/`from_epoch_ms`.
+
+## Types and writes
+
+- **`timestamp(p)` and `time(p)` with `p < 6`:** the precision is not modelled. PostgreSQL rounds fractional seconds
+  on write, and verification reports each rounded row as `changed`. A test confirms this. Use `timestamp`, or round
+  in the source first.
+- **Identity columns:** assigning one is allowed with warning W102, but the sequence is not advanced. Set it after
+  the run: `SELECT setval(pg_get_serial_sequence('t', 'id'), max(id)) FROM t`.
+- **Row-level security on the destination** (`[INFERRED]`, not tested): inserts work, but verification reads the destination with the same
+  role. Rows hidden from that role by a policy are reported as missing.
+- **SQLite** has no decimal, boolean, timestamp or UUID types. They are stored in the forms the conversion rules
+  give (spec-language.md §4).
+
+## Runs
+
+- **Resume** needs the same specification and a schema that compiles to the same plan:
+  - a changed spec is refused, and the refusal shows the changed lines;
+  - a schema change is refused and named, but not diffed.
+
+  `weftcheck abandon` gives up the run; nothing is deleted.
+- **Exactly once:** every batch is committed together with its ledger record, so each batch is applied at most once
+  at any time, and exactly once after a completed run. This is demonstrated by the crash-injection tests (E3) at
+  named failpoints and on a server kill. Cross-batch consistency of the copy requires a source that nobody writes
+  to during the run; verification detects any violation.
+- **Retries:** transient errors are retried 5 times with backoff, then the run fails with exit code 3 and resumes
+  on the next `run`. Transient means connection loss, serialization failure, deadlock or server shutdown.
+
+## Verification
+
+- **Drill-down is capped** at 10,000 rows per target, and lists at most 100 entries of each kind. Beyond the cap
+  the report says so and gives the number of mismatched buckets as a lower bound.
+- **Drift is located per batch range**, not per row. A target with drift is `not_established`, not `failed`.
+- **The evaluator is shared** by the run and the verification. A wrong meaning of a function would affect both.
+  This is mitigated by the differential tests against PostgreSQL, not by verification itself.
+- **Concurrent writers** on either database during verification can cause reported discrepancies. They cannot
+  produce a false pass within the snapshots.
+
+## Outputs
+
+- Reports name the **keys** of discrepant rows.
+- Invariant results show the scalar each query returned.
+- Errors relayed from the database can quote the value the server refused. See [security.md](security.md).
+- There is no option to include row values in reports.

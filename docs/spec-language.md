@@ -16,6 +16,8 @@ password_env = "WEFT_SOURCE_PASSWORD"         # optional; the password is read f
 schema = "public"                             # default "public"
 tls = "verify-full"                           # disable | require | verify-full; default: verify-full,
                                               # or disable when the host is loopback
+ca_file = "certs/ca.pem"                     # optional, verify-full only: trusted in addition to the
+                                              # system roots (relative to the spec file)
 
 [destination]
 engine = "postgres"                           # postgres | sqlite
@@ -113,26 +115,26 @@ The checker also tracks:
 
 | Function | Result | Semantics |
 |---|---|---|
-| `lower(t)`, `upper(t)` | Text | Unicode simple case mapping |
+| `lower(t)`, `upper(t)` | Text | Unicode full case mapping, independent of any collation (`upper('ß')` is `'SS'`, so the result can be longer than the input) |
 | `trim(t)`, `ltrim(t)`, `rtrim(t)` | Text | removes spaces (U+0020) |
 | `length(t)` | Int | Unicode scalar values |
-| `substr(t, start, len)` | Text | 1-based, counted in Unicode scalar values |
-| `replace(t, from, to)` | Text | every occurrence; `from` must be non-empty |
-| `split_part(t, delim, n)` | Text | n-th field, 1-based; `''` if absent |
+| `substr(t, start, len)` | Text | 1-based, counted in Unicode scalar values; as in PostgreSQL, positions before 1 count towards `len`; a negative `len` is a row error |
+| `replace(t, from, to)` | Text | every occurrence; an empty `from` leaves the text unchanged (as in PostgreSQL) |
+| `split_part(t, delim, n)` | Text | n-th field, 1-based; negative `n` counts from the end; `''` if absent; an empty `delim` makes the whole text one field; `n = 0` is a row error |
 | `abs(x)` | same | Int, Decimal, Float |
 | `round(d, s)`, `trunc(d, s)` | Decimal (scale `s`) | `s` an Int literal ≥ 0; `round` is half away from zero |
 | `text(x)` | Text | canonical text form (§5) of any type, including Opaque |
-| `int(x)` | Int | from Text (parsed), Decimal (must be integral), Bool (0/1), Float (must be integral) |
+| `int(x)` | Int | from Text (ASCII digits with an optional sign; no spaces or `_`), Decimal (must be integral), Bool (0/1), Float (must be integral) |
 | `decimal(x)` | Decimal | from Int, Text, Float (shortest round-trip digits) |
 | `float(x)` | Float | from Int, Decimal, Text — may round; explicit by design |
 | `bool(x)` | Bool | from Text (`true`/`false`) or Int (0/1) |
 | `uuid(t)` | Uuid | from Text, any case, hyphenated |
-| `date(x)` | Date | from Text (`YYYY-MM-DD`), Timestamp, TimestampTz (UTC date) |
-| `timestamp(x)` | Timestamp | from Text, Date (midnight) |
+| `date(x)` | Date | from Text (`YYYY-MM-DD`, `infinity`, `-infinity`), Timestamp, TimestampTz (UTC date) |
+| `timestamp(x)` | Timestamp | from Text (also `infinity`, `-infinity`), Date (midnight) |
 | `timestamptz(t)` | TimestampTz | from Text with an explicit offset or `Z` |
 | `assume_utc(ts)` | TimestampTz | reads a Timestamp as UTC |
 | `to_utc(tz)` | Timestamp | the UTC wall-clock time of a TimestampTz |
-| `epoch_ms(tz)` | Int | milliseconds since 1970-01-01T00:00:00Z (truncated) |
+| `epoch_ms(tz)` | Int | milliseconds since 1970-01-01T00:00:00Z, rounded down (an instant before 1970 maps to the millisecond containing it); infinite is a row error |
 | `from_epoch_ms(i)` | TimestampTz | inverse of `epoch_ms` |
 | `json(t)` | Json | parses Text |
 | `json_get(j, 'key')` | Json | member of an object; **NULL if the key is missing**, JSON `null` if the member is null |
@@ -141,10 +143,14 @@ The checker also tracks:
 | `coalesce(a, b, …)` | common type | first non-NULL |
 | `nullif(a, b)` | type of a | NULL when `a = b` |
 | `required(x)` | type of x, non-null | NULL is a row error |
-| `ref('target', k1, …)` | destination key type | evaluates the named target's destination-key expression with its source key columns bound to `k1, …` |
+| `ref('target', k1, …)` | destination key type | evaluates the named target's destination-key expression with its source key columns bound to `k1, …`; the named target's destination key must be a single column |
 
 Conversions that can fail on a value (`int('abc')`, a non-integral `int(1.5)`, an invalid UUID) are **row errors**,
-handled by `on_row_error`.
+handled by `on_row_error`. Row error messages never contain the value.
+
+The functions marked "as in PostgreSQL" and the numeric operators, comparisons, `trim`, `length`, `round`, `trunc`,
+`abs`, `int`, `epoch_ms`, `from_epoch_ms` and `date` are checked against PostgreSQL 18 by a differential test
+(docs/testing.md). Text comparison uses code-point order, which equals PostgreSQL only under the `C` collation.
 
 ## 4. Assignment and conversion rules
 
@@ -173,6 +179,13 @@ PostgreSQL destination (selected rules):
 | json → jsonb | implicit; the plan notes that key order, whitespace and duplicate keys are normalized |
 | Bool → Int | implicit (0/1) |
 | Opaque → anything | only through `text()` |
+| Text → Opaque column | implicit: PostgreSQL parses it, and verification compares the stored value |
+
+Runtime checks also cover: `char(n)` (trailing spaces are removed before the length check, as PostgreSQL
+compares them), NUL characters (refused: PostgreSQL text cannot hold them), and the PostgreSQL date and timestamp
+ranges. Assigning an identity column is allowed with warning W102: Weftcheck writes the values but does not advance
+the sequence, so set it afterwards (`SELECT setval(…)`). A `timestamp(p)` column with `p < 6` rounds fractional
+seconds on write; that is not checked before writing, and verification reports it as a changed value.
 
 SQLite destination (STRICT tables only — non-STRICT affinity silently converts values):
 

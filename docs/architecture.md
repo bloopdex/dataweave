@@ -134,18 +134,21 @@ source, a full scan of a destination table, an anti-join count for relationships
 
 One `Error` type with a `kind` (`InvalidSpec`, `Precondition`, `Connection`, `Database`, `RowError`, `Ledger`,
 `Internal`), a message, an optional hint, and the exit code it maps to (2 for spec/precondition, 3 for execution).
-Spec diagnostics carry `file:line:col`, a code (`W0xx` warnings, `E0xx` errors), a message and a hint.
+Spec diagnostics carry `file:line:col`, a code (`E0xx` spec file, `E1xx` mapping, `W1xx` warnings; see diagnostics.md), a message and a hint.
 
 ## Observability
 
 Events (`run_started`, `batch_committed`, `target_completed`, `retry`, `verification_finished`, …) are emitted to
-stderr as human lines or JSON lines (`--log json`). Named metrics in reports: `rows_read`, `rows_written`,
-`rows_filtered`, `rows_rejected`, `batches_committed`, `copy_duration_ms`, `verification_duration_ms`,
-`discrepancies_found`.
+stderr as human lines or JSON lines (`--log json`). Metrics in outputs:
+- run summary (`run --no-verify --json`): rows read, written, filtered and rejected, and batches per target, plus
+  `copy_duration_ms`;
+- `history`: batches, written rows and rejected keys per target, and the last verification outcome;
+- verification report: expected and actual rows, mismatched buckets and discrepancies per target, plus
+  `verification_duration_ms`.
 
 ## Security boundaries
 
 See [security.md](security.md). In short: the source is read in read-only transactions; the destination adapter can
 issue only `SELECT`, `INSERT` and `CREATE … IF NOT EXISTS` for its ledger (enforced by a statement guard and tests);
-passwords come from environment variables and are redacted at one boundary; values are excluded from logs and reports
-unless `--show-values`.
+passwords come from environment variables and are redacted at one boundary; row values are excluded from logs and reports
+(keys are not; see security.md for the stated exceptions).

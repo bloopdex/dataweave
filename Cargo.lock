@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "rusqlite",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bigdecimal",
  "blake3",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-postgres"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "postgres",
  "rcgen",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-sqlite"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-testkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "postgres",
  "tempfile",

@@ -67,7 +67,8 @@ specification, so the two sides need not have the same shape.
   256-bit)".
 - **Independence.** Verification does not use the executor's write path, the ledger's row counts, or the destination's
   coercions — those are what it checks. It does use the same compiled specification and the same evaluator: a defect in
-  the *meaning* of an expression would affect both. That risk is addressed by tests (differential tests of every
-  function against the database's own implementation, property tests of the canonical encoding), not by verification.
+  the *meaning* of an expression would affect both. That risk is addressed by tests (differential tests of the
+PostgreSQL-compatible functions and operators against PostgreSQL itself, property tests of the expression pipeline,
+and a seeded fault corpus; see testing.md), not by verification.
 - **Concurrency.** A writer active on either database during verification can cause reported discrepancies; it cannot
   make Weftcheck report a pass for data that differs within its snapshots.

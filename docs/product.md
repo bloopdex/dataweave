@@ -41,15 +41,19 @@ weftcheck history spec.toml     # the audit trail of runs, batches and verificat
    against them. It creates only its own ledger tables.
 4. **Interruption is normal.** Stopping, crashing and losing a connection all leave the destination in the state
    of the last committed batch, and the next `run` continues from there. A changed spec or a changed referenced
-   schema refuses to resume, with the difference shown.
+   schema refuses to resume: a spec change shows the changed lines; a schema change is named (the referenced
+   schema no longer compiles to the same plan) without a diff.
 5. **Verification is independent of the run.** It opens its own connections, reads both databases in consistent
    snapshots, and does not trust the ledger's account of what was written; it uses the ledger only for the
    rejected keys and the copy-time source fingerprints (to tell destination errors from later source changes).
 6. **Every result explains itself.** A refusal names the spec location, the columns and types involved, and a fix.
    A discrepancy names the target, the key and the differing columns. A verification report states which
    guarantees were established, which failed and which could not be established.
-7. **Values stay private by default.** Reports and logs contain keys, column names and counts, not row values,
-   unless `--show-values` is given. Passwords never appear anywhere.
+7. **Values stay private.** Reports, logs and the ledger contain keys, column names and counts, not row values.
+   Two exceptions are stated, not hidden: invariant results show the aggregate each query returned, and an error
+   relayed from the database server may quote the value it refused (for example "invalid input syntax for type
+   uuid"). Keys are values too: a report names the keys of discrepant rows. Passwords never appear anywhere
+   (see [security.md](security.md)).
 
 ## Commands
 
@@ -58,8 +62,8 @@ weftcheck history spec.toml     # the audit trail of runs, batches and verificat
 | `check <spec>` | both catalogs | nothing | 0 valid · 2 invalid |
 | `plan <spec> [--json]` | both catalogs, row estimates | nothing | 0 · 2 |
 | `discover <spec> --side source\|destination [--json]` | one catalog | nothing | 0 · 2 · 3 |
-| `run <spec> [--no-verify] [--report FILE] [--json] [--show-values]` | source rows, destination ledger | destination target tables + ledger | 0 done (verified, or copied with `--no-verify`) · 1 verification failed · 2 refused · 3 execution failed |
-| `verify <spec> [--run ID] [--report FILE] [--json] [--show-values]` | both databases | ledger verification record | 0 verified · 1 failed · 2 · 3 |
+| `run <spec> [--no-verify] [--report FILE] [--json]` | source rows, destination ledger | destination target tables + ledger | 0 done (verified, or copied with `--no-verify`) · 1 verification failed or not established · 2 refused · 3 execution failed |
+| `verify <spec> [--run ID] [--report FILE] [--json]` | both databases | ledger verification record | 0 verified · 1 failed or not established · 2 · 3 |
 | `history <spec> [--json]` | ledger | nothing | 0 · 2 · 3 |
 | `abandon <spec> --run ID` | ledger | ledger event | 0 · 2 · 3 |
 
