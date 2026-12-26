@@ -272,6 +272,50 @@ pub fn document() -> serde_json::Value {
 mod tests {
     use super::*;
 
+    /// docs/compatibility.md's table is a rendering of MATRIX: every engine as a row and a column, "—" exactly for
+    /// unlisted pairs, "limited" exactly for Limited paths.
+    #[test]
+    fn the_documented_matrix_is_the_code() {
+        let doc = include_str!("../../../docs/compatibility.md");
+        let cells = |l: &str| -> Vec<String> {
+            l.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().trim_matches('*').to_string())
+                .collect()
+        };
+        let by_display = |d: &str| {
+            Engine::ALL
+                .into_iter()
+                .find(|e| e.descriptor().display.trim_start_matches("Microsoft ") == d)
+                .unwrap_or_else(|| panic!("{d:?} is not an engine's display name"))
+        };
+        let mut lines = doc.lines().skip_while(|l| !l.starts_with("| from \\ to |"));
+        let header: Vec<Engine> = cells(lines.next().expect("the matrix table"))[1..]
+            .iter()
+            .map(|d| by_display(d))
+            .collect();
+        assert_eq!(header, Engine::ALL, "columns: every engine, in Engine::ALL order");
+        let mut rows = Vec::new();
+        for l in lines.skip(1).take_while(|l| l.starts_with("| **")) {
+            let c = cells(l);
+            let from = by_display(&c[0]);
+            rows.push(from);
+            for (to, cell) in header.iter().zip(&c[1..]) {
+                match path(from, *to) {
+                    None => assert_eq!(cell, "—", "{from} → {to} is not listed"),
+                    Some(p) => assert_eq!(
+                        cell.starts_with("limited"),
+                        p.status == Support::Limited,
+                        "{from} → {to}: {cell:?} but {:?}",
+                        p.status
+                    ),
+                }
+            }
+        }
+        assert_eq!(rows, Engine::ALL, "rows: every engine, in Engine::ALL order");
+    }
+
     #[test]
     fn every_path_is_unique_and_names_its_evidence() {
         for (i, a) in MATRIX.iter().enumerate() {

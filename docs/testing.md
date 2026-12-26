@@ -90,6 +90,7 @@ instead, and CI sets every one, so a missing database never passes silently.
 | SQL Server | `WEFTCHECK_MSSQL_URL` (`sa@host:port`), `WEFTCHECK_MSSQL_SA_PASSWORD`, `WEFTCHECK_REQUIRE_MSSQL=1` | an existing server only: CI starts SQL Server 2022 CU27 (Developer edition), pinned by digest, with a password generated and masked for the job. The testkit creates each database with a UTF-8 collation and snapshot isolation, and a least-privilege login. |
 | CockroachDB | `WEFTCHECK_CRDB_BIN` (the directory holding `cockroach`), `WEFTCHECK_REQUIRE_CRDB=1` | a secure-mode single node with its own CA; root works through `cockroach sql` with a client certificate, and tests connect as a password user over TLS. CI downloads the official binary and checks a pinned SHA-256. |
 | MongoDB | `WEFTCHECK_MONGOD_BIN` (the directory holding `mongod`), `WEFTCHECK_REQUIRE_MONGODB=1` | a single-node replica set (`rs0`) with a key file, authentication and TLS from its own RSA CA, started in a temporary directory. The root user is created through the localhost exception, and tests connect as a least-privilege user. CI downloads the official build (Linux and Windows) and checks a pinned SHA-256. |
+| Redis, Valkey | `WEFTCHECK_REDIS_BIN` / `WEFTCHECK_VALKEY_BIN` (the directory holding `redis-server` / `valkey-server`), `WEFTCHECK_REQUIRE_REDIS=1` / `WEFTCHECK_REQUIRE_VALKEY=1` | a standalone server per test in a temporary directory, without persistence, on two loopback ports: plaintext, and TLS with a certificate from its own CA. The `default` user has a fixed throwaway test password (as in the other test kits) and does setup; tests connect as `weft`, an ACL user with only the destination rules of docs/connectors/redis.md. The start waits at most 30 s for `PING`, fails with the log tail if the server exits, and shuts it down with `SHUTDOWN NOSAVE` (then kills it) afterwards. CI builds Redis 8.12.2 from the release tarball (SHA-256 checked against redis/redis-hashes, `BUILD_TLS=yes`, no modules) and downloads the official Valkey 9.2.2 build (SHA-256 checked); neither has a Windows build. |
 
 Per-connector suites:
 - `weftcheck-cli/tests/cockroach.rs`, through the real binary, covers:
@@ -99,6 +100,9 @@ Per-connector suites:
   - a wrong password refused, with neither password in any output;
   - the run lock;
   - a process abort at every failpoint, then an exact resume.
+- `weftcheck-redis/tests/redis.rs` runs on both servers and across them (docs/compatibility.md lists what it
+  covers), comparing every key with the servers' own commands (`TYPE`, `PEXPIRETIME`, `GET`, `HGETALL`, `LRANGE`,
+  `SMEMBERS`, `ZRANGE`, `XRANGE`, `XINFO STREAM`), not through the connector.
 - `weftcheck-connectors/tests/matrix.rs` runs the shared workflow for every listed path: discover, compile, copy in
   several batches, verify, tamper with one value, then verify again, which must fail.
 

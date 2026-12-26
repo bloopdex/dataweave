@@ -441,14 +441,16 @@ impl Destination for RedisDestination {
         }
         match c.query::<String>(&mut self.s.conn) {
             Ok(_) => Ok(()),
-            Err(e) if e.to_string().contains("WEFTCHECK exists") => Err(Error::precondition(format!(
-                "{ctx}: a key of this batch already exists in the destination; nothing of the batch was written"
-            ))
+            Err(e) if e.code() == Some("WEFTCHECK") && e.detail() == Some("exists") => Err(Error::precondition(
+                format!(
+                    "{ctx}: a key of this batch already exists in the destination; nothing of the batch was written"
+                ),
+            )
             .with_hint(
                 "Weftcheck never overwrites: remove the key, or map the source to an empty keyspace, then run again to \
                  resume",
             )),
-            Err(e) if e.to_string().contains("WEFTCHECK lock lost") => Err(Error::precondition(
+            Err(e) if e.code() == Some("WEFTCHECK") && e.detail() == Some("lock lost") => Err(Error::precondition(
                 "this process lost the destination's run lock (its lease expired); nothing of this batch was written",
             )),
             Err(e) => Err(redis_error(e, &ctx)),

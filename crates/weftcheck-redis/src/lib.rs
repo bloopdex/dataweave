@@ -204,13 +204,22 @@ pub(crate) fn redis_error(e: redis::RedisError, ctx: &str) -> Error {
     if e.kind() == K::InvalidClientConfig {
         return Error::precondition(format!("{ctx}: {}", redact(&e.to_string())));
     }
-    let err = Error::new(ErrorKind::Database, format!("{ctx}: {}", redact(&e.to_string())));
-    match e.code() {
-        Some("NOPERM") => {
-            err.with_hint("the user's ACL lacks a command or a key pattern: see docs/connectors/redis.md for the rules")
-        }
-        Some("OOM") => err.with_hint("the destination reached maxmemory: nothing of this batch was kept"),
-        _ => err,
+    // A server reply as Redis prints it (`CODE detail`); the client's Display quotes the code.
+    let text = match e.code() {
+        Some(code) => format!("{code} {}", e.detail().unwrap_or_default())
+            .trim_end()
+            .to_string(),
+        None => e.to_string(),
+    };
+    let err = Error::new(ErrorKind::Database, format!("{ctx}: {}", redact(&text)));
+    // Errors raised inside the batch script arrive wrapped (`WEFTCHECK write failed: NOPERM …`).
+    let has = |code: &str| text.split_whitespace().any(|w| w == code);
+    if has("NOPERM") {
+        err.with_hint("the user's ACL lacks a command or a key pattern: see docs/connectors/redis.md for the rules")
+    } else if has("OOM") {
+        err.with_hint("the destination reached maxmemory: nothing of this batch was kept")
+    } else {
+        err
     }
 }
 
