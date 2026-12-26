@@ -29,18 +29,28 @@ fn install_cert(pg: &PgCluster, ca: &CertifiedIssuer<'_, KeyPair>, names: &[&str
         .signed_by(&key, ca)
         .unwrap();
     std::fs::write(pg.data_dir().join("server.crt"), cert.pem()).unwrap();
-    std::fs::write(pg.data_dir().join("server.key"), key.serialize_pem()).unwrap();
+    let key_file = pg.data_dir().join("server.key");
+    std::fs::write(&key_file, key.serialize_pem()).unwrap();
+    // On Unix PostgreSQL ignores a key file others can read: SSL stays off while `SHOW ssl` says on.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let loaded = |pg: &PgCluster| -> (String, String) {
+        let row = pg
+            .client("postgres")
+            .query_one("SELECT pg_conf_load_time()::text, current_setting('ssl')", &[])
+            .unwrap();
+        (row.get(0), row.get(1))
+    };
+    let before = loaded(pg).0;
     pg.exec("postgres", "ALTER SYSTEM SET ssl = on");
     pg.exec("postgres", "SELECT pg_reload_conf()");
-    // Reload is asynchronous: wait until new sessions see it.
+    // Reload is asynchronous: wait until the server has reloaded (the new certificate with it) with ssl on.
     for _ in 0..50 {
-        if pg
-            .client("postgres")
-            .query_one("SHOW ssl", &[])
-            .unwrap()
-            .get::<_, String>(0)
-            == "on"
-        {
+        let (at, ssl) = loaded(pg);
+        if at != before && ssl == "on" {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
