@@ -41,7 +41,11 @@ fn run(args: &[&str], env: &[(&str, &str)]) -> Output {
 }
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 /// `name kind` of each table row.
@@ -61,7 +65,11 @@ fn table() -> Vec<(String, String)> {
 #[test]
 fn the_table_lists_every_engine_and_marks_evaluations() {
     let t = table();
-    let mut engines: Vec<String> = t.iter().filter(|(_, k)| k == "engine").map(|(n, _)| n.clone()).collect();
+    let mut engines: Vec<String> = t
+        .iter()
+        .filter(|(_, k)| k == "engine")
+        .map(|(n, _)| n.clone())
+        .collect();
     let mut all: Vec<String> = Engine::ALL.iter().map(|e| e.to_string()).collect();
     engines.sort();
     all.sort();
@@ -69,7 +77,10 @@ fn the_table_lists_every_engine_and_marks_evaluations() {
     for (n, k) in &t {
         assert!(k == "engine" || k == "evaluation", "{n}: {k}");
         if k == "evaluation" {
-            assert!(CANDIDATES.iter().any(|c| c.name == *n), "{n} is evaluated but not a candidate");
+            assert!(
+                CANDIDATES.iter().any(|c| c.name == *n),
+                "{n} is evaluated but not a candidate"
+            );
         }
     }
 }
@@ -86,7 +97,10 @@ fn configuration_is_detected_and_missing_engines_fail_instead_of_skipping() {
         std::fs::set_permissions(dir.path().join(exe), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let bin = dir.path().to_str().unwrap().replace('\\', "/");
-    let o = run(&["list", "--porcelain"], &[("WEFTCHECK_MONGOD_BIN", &bin), ("WEFTCHECK_TIDB_URL", "root@h:4000")]);
+    let o = run(
+        &["list", "--porcelain"],
+        &[("WEFTCHECK_MONGOD_BIN", &bin), ("WEFTCHECK_TIDB_URL", "root@h:4000")],
+    );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let rows: Vec<Vec<String>> = String::from_utf8_lossy(&o.stdout)
         .lines()
@@ -105,14 +119,27 @@ fn configuration_is_detected_and_missing_engines_fail_instead_of_skipping() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("MISSING (required): valkey"), "{}", text(&o));
     assert!(!text(&o).contains("cargo test"), "{}", text(&o));
-    let o = run(&["available", "--require", "sqlserver"], &[("WEFTCHECK_MSSQL_URL", "sa@h:1433")]);
-    assert_eq!(o.status.code(), Some(2), "a URL without its password is not a configuration: {}", text(&o));
+    let o = run(
+        &["available", "--require", "sqlserver"],
+        &[("WEFTCHECK_MSSQL_URL", "sa@h:1433")],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "a URL without its password is not a configuration: {}",
+        text(&o)
+    );
     // MySQL and MariaDB share WEFTCHECK_REQUIRE_MYSQL: requiring one demands both.
     let o = run(&["run", "mysql"], &[("WEFTCHECK_MYSQL_URL", "root@h:3306")]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("also requires mariadb"), "{}", text(&o));
 
-    for args in [&["run", "oracle"][..], &["run"], &["nonsense"], &["available", "--require"]] {
+    for args in [
+        &["run", "oracle"][..],
+        &["run"],
+        &["nonsense"],
+        &["available", "--require"],
+    ] {
         assert_eq!(run(args, &[]).status.code(), Some(64), "{args:?}");
     }
 }
@@ -122,9 +149,15 @@ fn the_ci_requirements_come_from_the_workflow() {
     let o = run(&["ci"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let out = String::from_utf8_lossy(&o.stdout);
-    let linux = out.lines().find(|l| l.starts_with("test-linux:")).expect("test-linux job");
+    let linux = out
+        .lines()
+        .find(|l| l.starts_with("test-linux:"))
+        .expect("test-linux job");
     for e in Engine::ALL.iter().filter(|e| **e != Engine::Sqlite) {
-        assert!(linux.split_whitespace().any(|w| w == e.to_string()), "Linux CI must require {e}: {linux}");
+        assert!(
+            linux.split_whitespace().any(|w| w == e.to_string()),
+            "Linux CI must require {e}: {linux}"
+        );
     }
     assert!(out.lines().any(|l| l.starts_with("test-windows:")), "{out}");
 }
