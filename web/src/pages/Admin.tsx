@@ -1,0 +1,421 @@
+import { useState, type FormEvent } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, KeyRound, Loader2, Lock, Plus, ShieldAlert, ShieldCheck, Unlock } from "lucide-react";
+import { get, patch, post, type Page, type Role } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { Card, ConfirmDialog, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Time } from "../components/ui";
+
+interface AdminUser {
+  id: number;
+  username: string;
+  role: Role;
+  disabled: boolean;
+  must_change_password: boolean;
+  locked: boolean;
+  created_at: string;
+  active_sessions: number;
+}
+
+const ROLES: { value: Role; label: string }[] = [
+  { value: "viewer", label: "Viewer: reads everything except administration" },
+  { value: "operator", label: "Operator: also edits connections and migrations, runs and schedules" },
+  { value: "admin", label: "Admin: also manages users and reads the audit log" },
+];
+
+export function Users() {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
+  const [resetting, setResetting] = useState<AdminUser | null>(null);
+  const [disabling, setDisabling] = useState<AdminUser | null>(null);
+  const q = useQuery({ queryKey: ["users"], queryFn: () => get<{ items: AdminUser[] }>("/users") });
+  const change = useMutation({
+    mutationFn: ({ id, ...body }: { id: number; role?: Role; disabled?: boolean; unlock?: boolean }) => patch<AdminUser>(`/users/${id}`, body),
+    onSuccess: async () => {
+      setDisabling(null);
+      await qc.invalidateQueries({ queryKey: ["users"] });
+    },
+  });
+  return (
+    <>
+      <PageHeader
+        title="Users"
+        description="Changing a role or disabling an account signs that user out everywhere. New users choose their own password at first sign-in."
+        actions={
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Plus size={16} aria-hidden /> New user
+          </button>
+        }
+      />
+      <ErrorNote error={q.error ?? (disabling ? null : change.error)} />
+      <Card>
+        {q.isLoading ? (
+          <Loading />
+        ) : (
+          <div tabIndex={0} role="region" aria-label="Scrollable table" className="overflow-x-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">User</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Sessions</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {q.data?.items.map((u) => {
+                  const self = u.id === me?.user.id;
+                  return (
+                    <tr key={u.id}>
+                      <td className="font-medium">
+                        {u.username}
+                        {self && <span className="ml-2 text-xs text-muted">(you)</span>}
+                      </td>
+                      <td>
+                        <label className="sr-only" htmlFor={`role-${u.id}`}>
+                          Role of {u.username}
+                        </label>
+                        <select
+                          id={`role-${u.id}`}
+                          className="input py-1"
+                          value={u.role}
+                          disabled={change.isPending}
+                          onChange={(e) => change.mutate({ id: u.id, role: e.target.value as Role })}
+                        >
+                          <option value="viewer">Viewer</option>
+                          <option value="operator">Operator</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </td>
+                      <td className="space-x-1 text-sm">
+                        {u.disabled ? <span className="badge bg-surface-2 text-muted">Disabled</span> : <span className="badge bg-ok-soft text-ok">Active</span>}
+                        {u.locked && (
+                          <span className="badge bg-warn-soft text-warn">
+                            <Lock size={12} aria-hidden /> Locked
+                          </span>
+                        )}
+                        {u.must_change_password && <span className="badge bg-surface-2 text-muted">Must change password</span>}
+                      </td>
+                      <td className="tabular-nums">{u.active_sessions}</td>
+                      <td>
+                        <Time at={u.created_at} />
+                      </td>
+                      <td className="whitespace-nowrap text-right">
+                        <div className="flex justify-end gap-1">
+                          {u.locked && (
+                            <button type="button" className="btn btn-sm" onClick={() => change.mutate({ id: u.id, unlock: true })}>
+                              <Unlock size={14} aria-hidden /> Unlock<span className="sr-only"> {u.username}</span>
+                            </button>
+                          )}
+                          <button type="button" className="btn btn-sm" onClick={() => setResetting(u)}>
+                            <KeyRound size={14} aria-hidden /> Reset password<span className="sr-only"> of {u.username}</span>
+                          </button>
+                          {u.disabled ? (
+                            <button type="button" className="btn btn-sm" onClick={() => change.mutate({ id: u.id, disabled: false })}>
+                              Enable<span className="sr-only"> {u.username}</span>
+                            </button>
+                          ) : (
+                            !self && (
+                              <button type="button" className="btn btn-sm btn-ghost text-bad" onClick={() => setDisabling(u)}>
+                                Disable<span className="sr-only"> {u.username}</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      <NewUser open={creating} onClose={() => setCreating(false)} />
+      <ResetPassword user={resetting} onClose={() => setResetting(null)} />
+      <ConfirmDialog
+        open={disabling !== null}
+        title="Disable account"
+        confirmText={disabling?.username ?? ""}
+        actionLabel="Disable account"
+        danger
+        busy={change.isPending}
+        error={change.error}
+        onConfirm={() => disabling && change.mutate({ id: disabling.id, disabled: true })}
+        onClose={() => setDisabling(null)}
+      >
+        <p>
+          <strong>{disabling?.username}</strong> is signed out everywhere and cannot sign in until an admin enables the account again. Their jobs and audit entries are kept.
+        </p>
+      </ConfirmDialog>
+    </>
+  );
+}
+
+function NewUser({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [username, setUsername] = useState("");
+  const [role, setRole] = useState<Role>("viewer");
+  const [password, setPassword] = useState("");
+  const create = useMutation({
+    mutationFn: () => post("/users", { username, role, password }),
+    onSuccess: async () => {
+      setUsername("");
+      setPassword("");
+      await qc.invalidateQueries({ queryKey: ["users"] });
+      onClose();
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    create.mutate();
+  };
+  return (
+    <Modal
+      open={open}
+      title="New user"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" form="user-form" className="btn btn-primary" disabled={create.isPending}>
+            Create user
+          </button>
+        </>
+      }
+    >
+      <form id="user-form" onSubmit={submit} className="space-y-4">
+        <Field label="Username">
+          {(id) => <input id={id} className="input" value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" />}
+        </Field>
+        <Field label="Role">
+          {(id) => (
+            <select id={id} className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+              {ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Initial password" hint="12 to 256 characters. Give it to the user through a private channel; they must replace it at first sign-in.">
+          {(id, d) => (
+            <input id={id} aria-describedby={d} className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={12} autoComplete="new-password" />
+          )}
+        </Field>
+        <ErrorNote error={create.error} />
+      </form>
+    </Modal>
+  );
+}
+
+function ResetPassword({ user, onClose }: { user: AdminUser | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [password, setPassword] = useState("");
+  const reset = useMutation({
+    mutationFn: () => post(`/users/${user?.id}/password`, { password }),
+    onSuccess: async () => {
+      setPassword("");
+      await qc.invalidateQueries({ queryKey: ["users"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      open={user !== null}
+      title={`Reset the password of ${user?.username ?? ""}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" form="reset-form" className="btn btn-primary" disabled={reset.isPending}>
+            Reset password
+          </button>
+        </>
+      }
+    >
+      <form
+        id="reset-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          reset.mutate();
+        }}
+        className="space-y-4"
+      >
+        <p className="text-sm text-muted">Their sessions end, and they must choose a new password at next sign-in.</p>
+        <Field label="Temporary password" hint="12 to 256 characters.">
+          {(id, d) => (
+            <input id={id} aria-describedby={d} className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={12} autoComplete="new-password" />
+          )}
+        </Field>
+        <ErrorNote error={reset.error} />
+      </form>
+    </Modal>
+  );
+}
+
+interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string | null;
+  action: string;
+  target: string | null;
+  outcome: string;
+  ip: string | null;
+  detail: string | null;
+}
+
+export function Audit() {
+  const q = useInfiniteQuery({
+    queryKey: ["audit"],
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam }) => get<Page<AuditEntry>>(`/audit?limit=50${pageParam !== null ? `&cursor=${pageParam}` : ""}`),
+    getNextPageParam: (last) => last.next_cursor,
+  });
+  const items = q.data?.pages.flatMap((p) => p.items) ?? [];
+  return (
+    <>
+      <PageHeader title="Audit log" description="Sign-ins, account changes, edits, runs and previews, newest first. Entries are append-only and never hold passwords or row values." />
+      <ErrorNote error={q.error} />
+      <Card>
+        {q.isLoading ? (
+          <Loading />
+        ) : !items.length ? (
+          <Empty title="No entries" />
+        ) : (
+          <div tabIndex={0} role="region" aria-label="Scrollable table" className="overflow-x-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Outcome</th>
+                  <th scope="col">Address</th>
+                  <th scope="col">Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((a) => (
+                  <tr key={a.id}>
+                    <td className="whitespace-nowrap">
+                      <Time at={a.at} />
+                    </td>
+                    <td>{a.actor ?? <span className="text-muted">anonymous</span>}</td>
+                    <td className="font-mono text-xs">{a.action}</td>
+                    <td className="text-sm">{a.target ?? "—"}</td>
+                    <td className={a.outcome === "ok" ? "" : "font-medium text-bad"}>{a.outcome}</td>
+                    <td className="font-mono text-xs text-muted">{a.ip ?? "—"}</td>
+                    <td className="max-w-sm break-words text-sm text-muted">{a.detail ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {q.hasNextPage && (
+          <div className="mt-4 flex justify-center">
+            <button type="button" className="btn" onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+              {q.isFetchingNextPage && <Loader2 size={15} className="animate-spin" aria-hidden />}
+              Load older entries
+            </button>
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
+interface ServerSettings {
+  bind: string;
+  transport: string;
+  https: { state: string; by: string; x_forwarded_proto?: string | null };
+  public_url: string | null;
+  accepted_hosts: string[];
+  secure_cookies: boolean;
+  data_dir: string;
+  web_dir: string | null;
+  max_jobs: number;
+  session_idle_minutes: number;
+  session_max_hours: number;
+  secret_key_source: string;
+  how_to_change: string;
+}
+
+function Row({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-1 border-b border-border py-2 last:border-0 sm:grid-cols-[14rem_1fr]">
+      <dt className="text-sm text-muted">{k}</dt>
+      <dd className="min-w-0 break-words text-sm">{children}</dd>
+    </div>
+  );
+}
+
+export function Settings() {
+  const q = useQuery({ queryKey: ["settings"], queryFn: () => get<ServerSettings>("/settings") });
+  const s = q.data;
+  const secure = s?.https.state === "enabled" || s?.https.state === "reported by proxy";
+  return (
+    <>
+      <PageHeader title="Settings" description={s?.how_to_change ?? "The effective settings of this server process."} />
+      <ErrorNote error={q.error} />
+      {!s ? (
+        q.isLoading && <Loading rows={6} />
+      ) : (
+        <div className="space-y-6">
+          <Card title="Remote access">
+            <div className={`mb-4 flex gap-2 rounded-lg px-3 py-2 text-sm ${secure ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"}`}>
+              {secure ? <ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden /> : <ShieldAlert size={16} className="mt-0.5 shrink-0" aria-hidden />}
+              <span>
+                HTTPS: <strong>{s.https.state}</strong> ({s.https.by})
+              </span>
+            </div>
+            <dl>
+              <Row k="Listening on">{s.bind}</Row>
+              <Row k="Transport">{s.transport}</Row>
+              <Row k="Public URL">{s.public_url ?? "—"}</Row>
+              <Row k="Accepted host names">{s.accepted_hosts.join(", ")}</Row>
+              <Row k="Secure cookies">{s.secure_cookies ? "Yes" : "No (plain HTTP on loopback)"}</Row>
+              {s.https.x_forwarded_proto !== undefined && <Row k="X-Forwarded-Proto on this request">{s.https.x_forwarded_proto ?? "absent"}</Row>}
+            </dl>
+            <p className="hint mt-3">To reach the dashboard from another machine, run it with a TLS certificate or behind an HTTPS reverse proxy; the server refuses a public plain-HTTP address (docs/server.md).</p>
+          </Card>
+          <Card title="Sessions and jobs">
+            <dl>
+              <Row k="Idle timeout">{s.session_idle_minutes} minutes</Row>
+              <Row k="Maximum session age">{s.session_max_hours} hours</Row>
+              <Row k="Concurrent jobs">{s.max_jobs}</Row>
+            </dl>
+          </Card>
+          <Card title="Storage">
+            <dl>
+              <Row k="Data directory">
+                <code>{s.data_dir}</code>
+              </Row>
+              <Row k="Credential key">{s.secret_key_source}</Row>
+              <Row k="Web files">{s.web_dir ? <code>{s.web_dir}</code> : "—"}</Row>
+            </dl>
+          </Card>
+          <Card title="Backup">
+            <p className="mb-3 text-sm">
+              A JSON document with every connection, migration and schedule. Passwords are not included: after a restore, enter them again.
+            </p>
+            <a href="/api/v1/backup" className="btn" download>
+              <Download size={16} aria-hidden /> Download backup
+            </a>
+          </Card>
+        </div>
+      )}
+    </>
+  );
+}

@@ -158,3 +158,16 @@ It sets the password, unlocks and enables the account, ends its sessions, and wr
 
 - `GET /healthz`: the process answers.
 - `GET /readyz`: the state database answers (503 if it does not).
+
+## Building the dashboard
+
+```
+cd web
+npm ci
+npm run build          # writes web/dist; serve it with --web-dir web/dist
+npm test               # unit tests (vitest)
+npx playwright test    # browser tests against target/{release,debug}/weftcheck-server and real SQLite files
+```
+
+`npm run dev` serves the dashboard with hot reload and proxies `/api` to `WEFTCHECK_API` (default
+`http://127.0.0.1:8080`). Point it at a server started on loopback.

@@ -36,6 +36,15 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - reports as JSON, CSV and HTML; a dry-run plan; previews with sensitive columns masked; template export; a
     backup that leaves out credentials; an audit log;
   - plain HTTP only on loopback, otherwise TLS or a declared HTTPS proxy; a Host allow-list; security headers.
+- **Dashboard** (`web/`, React and TypeScript, served by `weftcheck-server --web-dir web/dist`):
+  - overview from recorded jobs; connections with a connection test and a schema browser; migrations;
+  - the Transformation Studio: validation as you type, a dry-run plan, and a masked preview, all computed by the
+    server's core;
+  - job pages with live progress over SSE and report downloads; history; a Verification Center;
+  - schedules, monitoring and an event log; users, audit log, settings with the real HTTPS state, and backup;
+  - typed-name confirmation for runs, scheduled runs and deletions; light and dark themes; phone layouts.
+  - Playwright tests drive the real server and SQLite databases, with axe (WCAG 2.1 AA) on every page, in both
+    themes and at phone width.
 - `weftcheck_core::json` (plan, schema, history documents) and `run::abandon`, shared by the CLI and the server.
 
 ### Changed

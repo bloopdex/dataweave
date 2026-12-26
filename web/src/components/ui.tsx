@@ -1,0 +1,262 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Loader2, PauseCircle, X, XCircle } from "lucide-react";
+import type { ApiError, JobStatus } from "../lib/api";
+
+export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  useEffect(() => {
+    document.title = `${title} · Weftcheck`;
+  }, [title]);
+  return (
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <h1>{title}</h1>
+        {description && <p className="mt-1 max-w-3xl text-sm text-muted">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Card({ title, actions, children, className = "" }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`card ${className}`}>
+      {(title || actions) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          {title && <h2>{title}</h2>}
+          {actions}
+        </div>
+      )}
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
+const STATUS: Record<string, { label: string; cls: string; Icon: typeof CheckCircle2; spin?: boolean }> = {
+  succeeded: { label: "Succeeded", cls: "bg-ok-soft text-ok", Icon: CheckCircle2 },
+  passed: { label: "Passed", cls: "bg-ok-soft text-ok", Icon: CheckCircle2 },
+  completed: { label: "Completed", cls: "bg-ok-soft text-ok", Icon: CheckCircle2 },
+  verification_failed: { label: "Verification failed", cls: "bg-bad-soft text-bad", Icon: XCircle },
+  failed: { label: "Failed", cls: "bg-bad-soft text-bad", Icon: XCircle },
+  interrupted: { label: "Interrupted", cls: "bg-warn-soft text-warn", Icon: PauseCircle },
+  incomplete: { label: "Incomplete", cls: "bg-warn-soft text-warn", Icon: PauseCircle },
+  not_established: { label: "Not established", cls: "bg-warn-soft text-warn", Icon: AlertTriangle },
+  abandoned: { label: "Abandoned", cls: "bg-surface-2 text-muted", Icon: CircleDashed },
+  running: { label: "Running", cls: "bg-accent-soft text-accent", Icon: Loader2, spin: true },
+  queued: { label: "Queued", cls: "bg-surface-2 text-muted", Icon: Clock },
+};
+
+/** A status as icon + text (never color alone). */
+export function StatusBadge({ status }: { status: JobStatus | string | null | undefined }) {
+  if (!status) return <span className="text-sm text-muted">—</span>;
+  const s = STATUS[status] ?? { label: status.replaceAll("_", " "), cls: "bg-surface-2 text-muted", Icon: AlertTriangle };
+  return (
+    <span className={`badge ${s.cls}`}>
+      <s.Icon aria-hidden size={13} className={s.spin ? "animate-spin" : ""} />
+      {s.label}
+    </span>
+  );
+}
+
+export function Field({ label, hint, error, children }: { label: string; hint?: ReactNode; error?: string | null; children: (id: string, describedBy: string | undefined) => ReactNode }) {
+  const id = useId();
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errId = error ? `${id}-err` : undefined;
+  return (
+    <div>
+      <label htmlFor={id} className="label">
+        {label}
+      </label>
+      {children(id, [hintId, errId].filter(Boolean).join(" ") || undefined)}
+      {hint && (
+        <p id={hintId} className="hint">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={errId} className="mt-1 text-sm text-bad">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A native modal dialog: focus moves in, Escape closes, focus returns to the opener. */
+export function Modal({ open, title, onClose, children, footer, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      className="modal"
+      style={wide ? { width: "min(60rem, calc(100vw - 2rem))" } : undefined}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      {open && (
+        <div className="flex max-h-[calc(100vh-2rem)] flex-col">
+          <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3">
+            <h2 id={titleId}>{title}</h2>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close dialog">
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+          <div className="overflow-y-auto px-5 py-4">{children}</div>
+          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">{footer}</div>}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/** Confirmation for actions that write or destroy: the user types the exact name. */
+export function ConfirmDialog({
+  open,
+  title,
+  children,
+  confirmText,
+  actionLabel,
+  danger,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  children: ReactNode;
+  confirmText: string;
+  actionLabel: string;
+  danger?: boolean;
+  busy?: boolean;
+  error?: ApiError | Error | null;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  // Each opening starts empty: reset during render when `open` changes.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setTyped("");
+  }
+  const ok = typed === confirmText;
+  return (
+    <Modal
+      open={open}
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" form="confirm-form" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} disabled={!ok || busy}>
+            {busy && <Loader2 size={15} className="animate-spin" aria-hidden />}
+            {actionLabel}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="confirm-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) onConfirm();
+        }}
+        className="space-y-4"
+      >
+        <div className="space-y-2 text-sm">{children}</div>
+        <Field label={`Type ${confirmText} to confirm`}>
+          {(id, d) => <input id={id} aria-describedby={d} className="input font-mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />}
+        </Field>
+        <ErrorNote error={error} />
+      </form>
+    </Modal>
+  );
+}
+
+export function ErrorNote({ error }: { error: ApiError | Error | null | undefined }) {
+  if (!error) return null;
+  return (
+    <div role="alert" className="flex gap-2 rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">
+      <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{error.message}</span>
+    </div>
+  );
+}
+
+export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+      {icon && <div className="text-muted">{icon}</div>}
+      <p className="font-semibold">{title}</p>
+      {children && <div className="max-w-md text-sm text-muted">{children}</div>}
+    </div>
+  );
+}
+
+export function Loading({ rows = 3, label = "Loading" }: { rows?: number; label?: string }) {
+  return (
+    <div role="status" aria-label={label} className="space-y-2">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton h-9" />
+      ))}
+    </div>
+  );
+}
+
+export function Spinner({ label }: { label: string }) {
+  return (
+    <span role="status" className="inline-flex items-center gap-2 text-sm text-muted">
+      <Loader2 size={15} className="animate-spin" aria-hidden />
+      {label}
+    </span>
+  );
+}
+
+const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function Time({ at }: { at: string | null | undefined }) {
+  if (!at) return <span className="text-muted">—</span>;
+  const d = new Date(at);
+  return (
+    <time dateTime={at} title={d.toISOString()}>
+      {dtf.format(d)}
+    </time>
+  );
+}
+
+export function duration(s: number | null | undefined): string {
+  if (s === null || s === undefined) return "—";
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+export const num = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString());
+
+export function EngineLabel({ engine }: { engine: string }) {
+  const names: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", sqlite: "SQLite" };
+  return <span>{names[engine] ?? engine}</span>;
+}
+
+export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
+  return (
+    <div className="card p-4">
+      <p className="text-sm text-muted">{label}</p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+    </div>
+  );
+}
