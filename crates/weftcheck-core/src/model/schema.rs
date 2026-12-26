@@ -11,24 +11,9 @@ pub enum Engine {
     Mariadb,
 }
 
-impl Engine {
-    /// Every engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 4] = [Engine::Postgres, Engine::Mysql, Engine::Mariadb, Engine::Sqlite];
-
-    /// MySQL and MariaDB share the protocol, SQL dialect and most type rules.
-    pub fn is_mysql_family(self) -> bool {
-        matches!(self, Engine::Mysql | Engine::Mariadb)
-    }
-}
-
 impl fmt::Display for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Engine::Postgres => "postgres",
-            Engine::Sqlite => "sqlite",
-            Engine::Mysql => "mysql",
-            Engine::Mariadb => "mariadb",
-        })
+        f.write_str(self.descriptor().name)
     }
 }
 

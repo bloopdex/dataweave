@@ -1,0 +1,645 @@
+//! Engine descriptors (ADR-011): what each connector declares about itself. The spec loader, the planner's value
+//! rules, the compatibility matrix, the CLI, the API and the dashboard all read these; none of them assumes that
+//! two engines can do the same things.
+//!
+//! An implemented engine is an `Engine` variant with a `Descriptor`. Every other engine that was evaluated is a
+//! `Candidate`: data only, so that naming it is refused with the reason instead of "unknown engine".
+
+use crate::model::{Bounded, CanonicalType, Column, Dec, Engine, Value, calendar};
+
+/// The data model an engine stores natively. Anything other than `Relational` reaches the canonical (tabular)
+/// model only through the explicit mapping its descriptor documents (ADR-012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Relational,
+    Document,
+    KeyValue,
+    WideColumn,
+    Search,
+    Analytics,
+    Warehouse,
+}
+
+impl Family {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Family::Relational => "relational",
+            Family::Document => "document",
+            Family::KeyValue => "key-value",
+            Family::WideColumn => "wide-column",
+            Family::Search => "search",
+            Family::Analytics => "analytics",
+            Family::Warehouse => "warehouse",
+        }
+    }
+}
+
+/// How far a role (source, destination) or a path is supported. Only `Supported` and `Limited` are backed by
+/// automated tests against real servers; `Planned` and `Unsupported` are never runnable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Support {
+    Supported,
+    /// Supported and tested, with limitations the descriptor or the path lists.
+    Limited,
+    Planned,
+    Unsupported,
+}
+
+impl Support {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Support::Supported => "supported",
+            Support::Limited => "supported with limitations",
+            Support::Planned => "planned",
+            Support::Unsupported => "unsupported",
+        }
+    }
+    pub fn runnable(self) -> bool {
+        matches!(self, Support::Supported | Support::Limited)
+    }
+}
+
+/// How an endpoint is addressed in a spec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Addressing {
+    /// `url = "<scheme>user@host[:port]/database"`.
+    Server {
+        schemes: &'static [&'static str],
+        default_port: u16,
+        /// The URL's database is the default `schema` (MySQL: a schema is a database).
+        schema_is_database: bool,
+        /// The schema used when the spec names none (and the URL's database does not stand for it).
+        default_schema: &'static str,
+        /// Where the ledger lives (ADR-005).
+        ledger: Ledger,
+    },
+    /// `path = "file"`.
+    File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ledger {
+    /// Its own schema, named by `ledger_schema` (default `weftcheck`).
+    OwnSchema,
+    /// Tables `weftcheck_*` in the destination schema; `ledger_schema` is refused.
+    DestinationSchema,
+}
+
+/// How the snapshot that verification reads through behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snapshot {
+    /// A repeatable-read, read-only snapshot: verification compares one consistent state.
+    Consistent,
+    /// Consistent for a bounded time only (the engine discards old versions); the note says how long.
+    Bounded(&'static str),
+}
+
+/// What a connector can do. Every flag is backed by the connector's tests; the planner and the UI use them
+/// instead of assuming an engine behaves like PostgreSQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Schemas are read from the catalog (`false`: the shape must be declared, see the descriptor's mapping).
+    pub catalog_discovery: bool,
+    /// Foreign keys are discovered, so relationships are planned and verified (dangling-reference counts).
+    pub foreign_keys: bool,
+    /// The rows, rejects and batch record of a batch commit in one transaction (ADR-005).
+    pub transactional_batches: bool,
+    /// Verification reads through a snapshot.
+    pub snapshot: Snapshot,
+    /// `[[invariant]]` SQL queries can run here.
+    pub invariant_queries: bool,
+    /// A run interrupted at any point resumes after its last committed batch.
+    pub resume: bool,
+    /// A second run against the same destination is refused while one holds the lock.
+    pub exclusive_lock: bool,
+    /// TLS with `disable | require | verify-full`, and `ca_file`.
+    pub tls: bool,
+}
+
+/// A value rule the destination imposes beyond the column's canonical type (ranges, native encodings), checked
+/// before writing: returns why the value cannot be stored, so it becomes a row error instead of a silent change.
+pub type RangeCheck = fn(&Column, &Value) -> Option<&'static str>;
+
+/// Destination value rules: what the planner's assignment and runtime checks must know about the engine.
+#[derive(Debug, Clone, Copy)]
+pub struct ValueRules {
+    /// No native UUID type: a Uuid is written as 16 bytes into a binary column.
+    pub uuid_as_bytes: bool,
+    /// Text cannot contain NUL characters.
+    pub text_refuses_nul: bool,
+    pub range: Option<RangeCheck>,
+}
+
+/// An authentication method a connector implements and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    /// User name in the URL, password from `password_env` or the server's encrypted store.
+    Password,
+    /// A local file: the operating system's file permissions.
+    FilePermissions,
+}
+
+impl Auth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Auth::Password => "password (password_env or the server's encrypted store)",
+            Auth::FilePermissions => "file permissions",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Descriptor {
+    pub engine: Engine,
+    /// The spec's `engine = "…"` value.
+    pub name: &'static str,
+    pub display: &'static str,
+    pub family: Family,
+    /// The crate implementing it.
+    pub connector: &'static str,
+    /// Server versions the tests run against.
+    pub tested_versions: &'static str,
+    pub source: Support,
+    pub destination: Support,
+    pub addressing: Addressing,
+    pub auth: &'static [Auth],
+    pub capabilities: Capabilities,
+    pub rules: ValueRules,
+    /// Least privileges for each role (docs/connectors/<name>.md has the statements).
+    pub source_privileges: &'static str,
+    pub destination_privileges: &'static str,
+    /// How the engine's data model maps to the canonical one, when it is not relational.
+    pub mapping: Option<&'static str>,
+    pub limitations: &'static [&'static str],
+}
+
+impl Engine {
+    /// Every implemented engine, in the order the compatibility matrix lists them.
+    pub const ALL: [Engine; 4] = [Engine::Postgres, Engine::Mysql, Engine::Mariadb, Engine::Sqlite];
+
+    pub fn descriptor(self) -> &'static Descriptor {
+        DESCRIPTORS
+            .iter()
+            .find(|d| d.engine == self)
+            .expect("every engine has a descriptor")
+    }
+
+    pub fn from_name(name: &str) -> Option<Engine> {
+        Engine::ALL.into_iter().find(|e| e.descriptor().name == name)
+    }
+
+    /// MySQL and MariaDB share the protocol, SQL dialect and most type rules.
+    pub fn is_mysql_family(self) -> bool {
+        matches!(self, Engine::Mysql | Engine::Mariadb)
+    }
+}
+
+const SQL_SERVER_CAPS: Capabilities = Capabilities {
+    catalog_discovery: true,
+    foreign_keys: true,
+    transactional_batches: true,
+    snapshot: Snapshot::Consistent,
+    invariant_queries: true,
+    resume: true,
+    exclusive_lock: true,
+    tls: true,
+};
+
+pub static DESCRIPTORS: &[Descriptor] = &[
+    Descriptor {
+        engine: Engine::Postgres,
+        name: "postgres",
+        display: "PostgreSQL",
+        family: Family::Relational,
+        connector: "weftcheck-postgres",
+        tested_versions: "18 (CI: the runner's PostgreSQL)",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["postgres://", "postgresql://"],
+            default_port: 5432,
+            schema_is_database: false,
+            default_schema: "public",
+            ledger: Ledger::OwnSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: SQL_SERVER_CAPS,
+        rules: ValueRules {
+            uuid_as_bytes: false,
+            text_refuses_nul: true,
+            range: Some(|c, v| pg_range(&c.ty, v)),
+        },
+        source_privileges: "CONNECT; USAGE on the schema; SELECT on the mapped tables",
+        destination_privileges: "CONNECT; USAGE and INSERT on the mapped tables; CREATE on the database (once, for \
+                                 the ledger schema) or a pre-created ledger schema with CREATE, INSERT and SELECT",
+        mapping: None,
+        limitations: &[
+            "arrays, ranges, intervals, network, geometric and composite types are Opaque: usable only through text()",
+        ],
+    },
+    Descriptor {
+        engine: Engine::Mysql,
+        name: "mysql",
+        display: "MySQL",
+        family: Family::Relational,
+        connector: "weftcheck-mysql",
+        tested_versions: "8.4",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["mysql://"],
+            default_port: 3306,
+            schema_is_database: true,
+            default_schema: "",
+            ledger: Ledger::DestinationSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: SQL_SERVER_CAPS,
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: Some(|c, v| mysql_range(&c.ty, v)),
+        },
+        source_privileges: "SELECT on the mapped tables",
+        destination_privileges: "SELECT, INSERT on the mapped tables; CREATE, INSERT, SELECT for the weftcheck_* \
+                                 ledger tables",
+        mapping: None,
+        limitations: &[
+            "InnoDB tables only (a non-transactional engine is refused)",
+            "spatial and SET columns are Opaque",
+        ],
+    },
+    Descriptor {
+        engine: Engine::Mariadb,
+        name: "mariadb",
+        display: "MariaDB",
+        family: Family::Relational,
+        connector: "weftcheck-mysql",
+        tested_versions: "11.8",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["mariadb://", "mysql://"],
+            default_port: 3306,
+            schema_is_database: true,
+            default_schema: "",
+            ledger: Ledger::DestinationSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: SQL_SERVER_CAPS,
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: Some(|c, v| mysql_range(&c.ty, v)),
+        },
+        source_privileges: "SELECT on the mapped tables",
+        destination_privileges: "SELECT, INSERT on the mapped tables; CREATE, INSERT, SELECT for the weftcheck_* \
+                                 ledger tables",
+        mapping: None,
+        limitations: &["InnoDB tables only", "spatial and SET columns are Opaque"],
+    },
+    Descriptor {
+        engine: Engine::Sqlite,
+        name: "sqlite",
+        display: "SQLite",
+        family: Family::Relational,
+        connector: "weftcheck-sqlite",
+        tested_versions: "3 (bundled)",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::File,
+        auth: &[Auth::FilePermissions],
+        capabilities: Capabilities {
+            tls: false,
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: None,
+        },
+        source_privileges: "read access to the file",
+        destination_privileges: "write access to the file and its directory (journal)",
+        mapping: None,
+        limitations: &[
+            "destination tables must be STRICT (refused otherwise, E119): other tables convert values by affinity without an error",
+        ],
+    },
+];
+
+/// An evaluated engine that is not implemented (docs/3.0/database-research.md).
+#[derive(Debug, Clone, Copy)]
+pub struct Candidate {
+    pub name: &'static str,
+    pub display: &'static str,
+    pub family: Family,
+    /// `Planned` or `Unsupported`.
+    pub status: Support,
+    pub reason: &'static str,
+}
+
+const fn c(
+    name: &'static str,
+    display: &'static str,
+    family: Family,
+    status: Support,
+    reason: &'static str,
+) -> Candidate {
+    Candidate {
+        name,
+        display,
+        family,
+        status,
+        reason,
+    }
+}
+
+use Family::*;
+use Support::{Planned, Unsupported};
+
+pub static CANDIDATES: &[Candidate] = &[
+    c(
+        "mssql",
+        "Microsoft SQL Server",
+        Relational,
+        Planned,
+        "connector in development for 3.0",
+    ),
+    c(
+        "cockroachdb",
+        "CockroachDB",
+        Relational,
+        Planned,
+        "connector in development for 3.0",
+    ),
+    c("tidb", "TiDB", Relational, Planned, "connector in development for 3.0"),
+    c(
+        "yugabytedb",
+        "YugabyteDB",
+        Relational,
+        Planned,
+        "connector in development for 3.0",
+    ),
+    c(
+        "mongodb",
+        "MongoDB",
+        Document,
+        Planned,
+        "connector in development for 3.0",
+    ),
+    c("redis", "Redis", KeyValue, Planned, "connector in development for 3.0"),
+    c(
+        "valkey",
+        "Valkey",
+        KeyValue,
+        Planned,
+        "connector in development for 3.0",
+    ),
+    c(
+        "aurora",
+        "Amazon Aurora",
+        Relational,
+        Planned,
+        "wire-compatible with PostgreSQL and MySQL, but no test runs against Aurora itself (it needs an AWS account); \
+         use engine postgres or mysql at your own risk until one does",
+    ),
+    c(
+        "oracle",
+        "Oracle Database",
+        Relational,
+        Planned,
+        "the only Rust driver needs Oracle Instant Client, a proprietary native library this project cannot ship",
+    ),
+    c(
+        "db2",
+        "IBM Db2",
+        Relational,
+        Unsupported,
+        "no Rust driver: only IBM's proprietary CLI/ODBC library",
+    ),
+    c(
+        "firebird",
+        "Firebird",
+        Relational,
+        Planned,
+        "a pure-Rust wire driver exists; not yet evaluated against the connector contract",
+    ),
+    c("couchbase", "Couchbase", Document, Unsupported, "no supported Rust SDK"),
+    c("ravendb", "RavenDB", Document, Unsupported, "no Rust client"),
+    c(
+        "aerospike",
+        "Aerospike",
+        KeyValue,
+        Planned,
+        "no multi-record transactions before server 8; needs the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "cassandra",
+        "Apache Cassandra",
+        WideColumn,
+        Planned,
+        "no transaction spans a batch's rows and its ledger record; needs the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "scylladb",
+        "ScyllaDB",
+        WideColumn,
+        Planned,
+        "as Cassandra: needs the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "hbase",
+        "HBase",
+        WideColumn,
+        Unsupported,
+        "no Rust client; Thrift/REST gateways only",
+    ),
+    c(
+        "elasticsearch",
+        "Elasticsearch",
+        Search,
+        Planned,
+        "no transactions and near-real-time reads; needs the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "opensearch",
+        "OpenSearch",
+        Search,
+        Planned,
+        "as Elasticsearch: needs the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "clickhouse",
+        "ClickHouse",
+        Analytics,
+        Planned,
+        "inserts are atomic per block but not across a batch and its ledger record; needs a future ADR",
+    ),
+    c(
+        "druid",
+        "Apache Druid",
+        Analytics,
+        Unsupported,
+        "ingestion is by batch tasks, not row writes a ledger can track",
+    ),
+    c(
+        "dynamodb",
+        "Amazon DynamoDB",
+        KeyValue,
+        Planned,
+        "transactions hold at most 100 items; testable with DynamoDB Local; not yet implemented",
+    ),
+    c(
+        "bigtable",
+        "Google Bigtable",
+        WideColumn,
+        Unsupported,
+        "no transactions across rows; needs a Google Cloud account",
+    ),
+    c(
+        "cosmosdb",
+        "Azure Cosmos DB",
+        Document,
+        Planned,
+        "needs an Azure account or the Linux emulator; not yet evaluated",
+    ),
+    c(
+        "snowflake",
+        "Snowflake",
+        Warehouse,
+        Planned,
+        "needs a Snowflake account to test; no credentials are available",
+    ),
+    c(
+        "bigquery",
+        "Google BigQuery",
+        Warehouse,
+        Planned,
+        "needs a Google Cloud account to test; no credentials are available",
+    ),
+    c(
+        "redshift",
+        "Amazon Redshift",
+        Warehouse,
+        Planned,
+        "needs an AWS account to test; no credentials are available",
+    ),
+    c(
+        "databricks",
+        "Databricks SQL",
+        Warehouse,
+        Planned,
+        "needs a Databricks workspace to test; no credentials are available",
+    ),
+];
+
+pub fn candidate(name: &str) -> Option<&'static Candidate> {
+    CANDIDATES.iter().find(|c| c.name == name)
+}
+
+/// Why a spec's `engine` name cannot be used, with what to do instead.
+pub fn refusal(name: &str) -> String {
+    match candidate(name) {
+        Some(c) => format!("{} is {}: {}", c.display, c.status.as_str(), c.reason),
+        None => format!(
+            "unknown engine {name:?}; available: {}",
+            Engine::ALL
+                .iter()
+                .map(|e| e.descriptor().name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// PostgreSQL's ranges: timestamps 4714-11-24 BC 00:00 to 294276-12-31 24:00 (exclusive), dates 4714-11-24 BC to
+/// 5874897-12-31.
+pub fn pg_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
+    match (ty, v) {
+        (
+            CanonicalType::Timestamp | CanonicalType::TimestampTz,
+            Value::Timestamp(Bounded::Finite(us)) | Value::TimestampTz(Bounded::Finite(us)),
+        ) => {
+            let lo = calendar::compose(calendar::days_from_civil(-4713, 11, 24), 0);
+            let hi = calendar::compose(calendar::days_from_civil(294277, 1, 1), 0);
+            (*us < lo || *us >= hi).then_some("timestamp outside PostgreSQL's range")
+        }
+        (CanonicalType::Date, Value::Date(Bounded::Finite(d))) => {
+            let (lo, hi) = (
+                calendar::days_from_civil(-4713, 11, 24),
+                calendar::days_from_civil(5874897, 12, 31),
+            );
+            (*d < lo || *d > hi).then_some("date outside PostgreSQL's range")
+        }
+        _ => None,
+    }
+}
+
+/// MySQL's and MariaDB's documented ranges (DATE, DATETIME, TIMESTAMP), and the values they cannot store at all.
+/// TIMESTAMP is checked against the 2038 limit for both, though MariaDB 11.5+ goes further: one rule, the safe one.
+pub fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
+    let day = |y, m, d| calendar::days_from_civil(y, m, d);
+    let at = |y, m, d, s: i128| calendar::compose(day(y, m, d), 0) + s * 1_000_000;
+    match (ty, v) {
+        (_, Value::Float(f)) if !f.is_finite() => Some("MySQL and MariaDB cannot store NaN or infinity"),
+        (_, Value::Decimal(Dec::NaN | Dec::Infinity | Dec::NegInfinity)) => {
+            Some("MySQL and MariaDB cannot store a NaN or infinite decimal")
+        }
+        (_, Value::Date(Bounded::Infinity | Bounded::NegInfinity))
+        | (_, Value::Timestamp(Bounded::Infinity | Bounded::NegInfinity))
+        | (_, Value::TimestampTz(Bounded::Infinity | Bounded::NegInfinity)) => {
+            Some("MySQL and MariaDB cannot store infinity")
+        }
+        (CanonicalType::Date, Value::Date(Bounded::Finite(d))) if *d < day(1000, 1, 1) || *d > day(9999, 12, 31) => {
+            Some("date outside DATE's range 1000-01-01 to 9999-12-31")
+        }
+        (CanonicalType::Timestamp, Value::Timestamp(Bounded::Finite(us)))
+            if *us < at(1000, 1, 1, 0) || *us >= at(10000, 1, 1, 0) =>
+        {
+            Some("timestamp outside DATETIME's range 1000-01-01 to 9999-12-31")
+        }
+        (CanonicalType::TimestampTz, Value::TimestampTz(Bounded::Finite(us)))
+            if *us < at(1970, 1, 1, 1) || *us >= at(2038, 1, 19, 3 * 3600 + 14 * 60 + 8) =>
+        {
+            Some("timestamp outside TIMESTAMP's range 1970-01-01 00:00:01 to 2038-01-19 03:14:07 UTC")
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptors_are_complete_and_names_unique() {
+        for e in Engine::ALL {
+            let d = e.descriptor();
+            assert_eq!(d.engine, e);
+            assert_eq!(Engine::from_name(d.name), Some(e));
+            assert_eq!(e.to_string(), d.name);
+            assert!(!d.auth.is_empty() && !d.source_privileges.is_empty());
+            assert!(
+                d.family == Family::Relational || d.mapping.is_some(),
+                "{} needs a mapping",
+                d.name
+            );
+            assert!(
+                candidate(d.name).is_none(),
+                "{} is both implemented and a candidate",
+                d.name
+            );
+        }
+        for (i, c) in CANDIDATES.iter().enumerate() {
+            assert!(!c.status.runnable(), "a candidate cannot be runnable: {}", c.name);
+            assert!(CANDIDATES[i + 1..].iter().all(|o| o.name != c.name));
+        }
+    }
+
+    #[test]
+    fn refusals_say_why() {
+        assert!(refusal("db2").contains("unsupported"));
+        assert!(refusal("snowflake").contains("credentials"));
+        assert!(refusal("nope").contains("available: postgres"));
+    }
+}

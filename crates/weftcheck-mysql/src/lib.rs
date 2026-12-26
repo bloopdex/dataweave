@@ -24,7 +24,7 @@ const SQL_MODE: &str = "SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,N
 ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY'";
 
 fn connect(ep: &Endpoint, read_only: bool) -> Result<Conn> {
-    let Location::Mysql(url) = &ep.location else {
+    let Location::Server(url) = &ep.location else {
         return Err(Error::internal("MySQL adapter given a non-MySQL endpoint"));
     };
     let ssl = match ep.tls {

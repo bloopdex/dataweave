@@ -21,9 +21,10 @@ compiler gains a code without a corpus case.
 | E006 | no `[[target]]`, or a target without `[target.columns]` | |
 | E007 | two targets write the same destination table | one target per destination table |
 | E008 | an invariant has neither `source` nor `expect` | |
-| E010 | unknown engine | `postgres`, `mysql`, `mariadb` or `sqlite` |
+| E009 | an invariant names an engine that cannot run invariant queries (its descriptor's `invariant_queries` is false) | |
+| E010 | unknown engine, or an evaluated engine that is not implemented (the message gives its status and why) | `weftcheck connectors` lists the available engines |
 | E011 | `password_env` is not a valid environment variable name | |
-| E012 | wrong keys for the engine (`url` for PostgreSQL, MySQL and MariaDB, `path` for SQLite; `ledger_schema` for MySQL/MariaDB, whose ledger lives in the destination schema) | |
+| E012 | wrong keys for the engine (`url` for server engines, `path` for file engines; `ledger_schema` for engines whose ledger lives in the destination schema) | `weftcheck connectors ENGINE` shows how the engine is addressed |
 | E013 | malformed URL, **or a URL containing a password** | put the password in the variable named by `password_env`; the password is never echoed |
 | E014 | `tls` is not `disable`, `require` or `verify-full`; `ca_file` without `verify-full` | |
 

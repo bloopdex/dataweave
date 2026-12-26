@@ -12,7 +12,7 @@ use weftcheck_testkit::PgCluster;
 fn endpoint(pg: &PgCluster, tls: TlsMode, ca_file: Option<&Path>) -> Endpoint {
     Endpoint {
         engine: Engine::Postgres,
-        location: Location::Postgres(parse_pg_url(&pg.url("postgres")).unwrap()),
+        location: Location::Server(parse_pg_url(&pg.url("postgres")).unwrap()),
         password_env: None,
         schema: "public".into(),
         ledger_schema: "weftcheck".into(),

@@ -2,7 +2,13 @@
 
 A path is **supported** only when a complete migrate-and-verify workflow for it is tested against real servers. Two
 connectors existing is not enough. The matrix is code (`weftcheck_core::compat::MATRIX`). A spec naming any other
-pair is refused with E003. `weftcheck connectors` prints the matrix, and `--json` gives it as JSON.
+pair is refused with E003, with the reason and the destinations the source can reach. `weftcheck connectors` prints
+the matrix, `weftcheck connectors SOURCE DESTINATION` checks one pair, and `--json` gives the whole document as JSON.
+
+A path's status is **supported**, or **supported with limitations** when its notes say what it does not preserve.
+Nothing else is listed: an engine pair without an end-to-end test is refused, not offered as experimental
+(ADR-011). Engines that were evaluated but are not implemented are listed with their reason in `weftcheck
+connectors` and docs/3.0/database-research.md.
 
 | from \ to | PostgreSQL | MySQL | MariaDB | SQLite |
 |---|---|---|---|---|

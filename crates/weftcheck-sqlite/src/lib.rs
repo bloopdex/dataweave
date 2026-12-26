@@ -122,7 +122,7 @@ fn from_sql(v: ValueRef, ty: &CanonicalType) -> Result<Value> {
 
 impl SqliteDestination {
     pub fn open(ep: &Endpoint) -> Result<Self> {
-        let Location::SqliteFile(path) = &ep.location else {
+        let Location::File(path) = &ep.location else {
             return Err(Error::internal("SQLite adapter given a non-SQLite endpoint"));
         };
         Ok(SqliteDestination {

@@ -99,9 +99,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show the supported engines and the tested source → destination paths.
+    /// Show the engines, their capabilities and the tested source → destination paths. With one engine, its
+    /// details; with two, whether that path is supported (exit 1 if it is refused, with the reason).
     Connectors {
-        /// Print the matrix as JSON.
+        /// An engine to describe (e.g. postgres), or the source of a path to check.
+        engine: Option<String>,
+        /// With ENGINE: the destination of a path to check.
+        destination: Option<String>,
+        /// Print the document as JSON (the same as GET /api/v1/connectors).
         #[arg(long)]
         json: bool,
     },
@@ -127,9 +132,13 @@ fn main() -> ExitCode {
         log::LogFormat::Human
     };
     let mut sink = log::StderrSink { format };
-    if let Command::Connectors { json } = cli.command {
-        connectors(json);
-        return ExitCode::SUCCESS;
+    if let Command::Connectors {
+        engine,
+        destination,
+        json,
+    } = &cli.command
+    {
+        return ExitCode::from(connectors(engine.as_deref(), destination.as_deref(), *json));
     }
     let path = match &cli.command {
         Command::Check { spec }
@@ -408,43 +417,139 @@ fn abandon(spec: &Spec, run_id: &str) -> Result<u8> {
     Ok(0)
 }
 
-fn connectors(as_json: bool) {
-    use weftcheck_core::compat;
-    if as_json {
-        let paths: Vec<Json> = compat::MATRIX
-            .iter()
-            .map(|p| {
-                json!({"source": p.source.to_string(), "destination": p.destination.to_string(), "evidence": p.evidence})
-            })
-            .collect();
-        let names = |v: Vec<Engine>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
-        println!(
-            "{:#}",
-            json!({
-                "format": "weftcheck.connectors/v1",
-                "sources": names(compat::sources()),
-                "destinations": names(compat::destinations()),
-                "paths": paths,
-            })
-        );
-        return;
-    }
-    let w = 10;
-    print!("{:<w$}", "from \\ to");
-    for d in Engine::ALL {
-        print!("{:<w$}", d.to_string());
-    }
-    println!();
-    for s in Engine::ALL {
-        print!("{:<w$}", s.to_string());
-        for d in Engine::ALL {
-            print!("{:<w$}", if compat::path(s, d).is_some() { "tested" } else { "-" });
+fn connectors(engine: Option<&str>, destination: Option<&str>, as_json: bool) -> u8 {
+    use weftcheck_core::{compat, engines};
+    let doc = compat::document();
+    let resolve = |name: &str| Engine::from_name(name).ok_or_else(|| engines::refusal(name));
+    match (engine, destination) {
+        (None, _) if as_json => println!("{doc:#}"),
+        (None, _) => {
+            println!("{:<12}{:<13}{:<28}destination", "engine", "family", "source");
+            for e in Engine::ALL {
+                let d = e.descriptor();
+                println!(
+                    "{:<12}{:<13}{:<28}{}",
+                    d.name,
+                    d.family.as_str(),
+                    d.source.as_str(),
+                    d.destination.as_str()
+                );
+            }
+            let w = 10;
+            print!("\n{:<w$}", "from \\ to");
+            for d in Engine::ALL {
+                print!("{:<w$}", d.to_string());
+            }
+            println!();
+            for s in Engine::ALL {
+                print!("{:<w$}", s.to_string());
+                for d in Engine::ALL {
+                    let cell = match compat::path(s, d) {
+                        Some(p) if p.status == engines::Support::Supported => "tested",
+                        Some(_) => "limited",
+                        None => "-",
+                    };
+                    print!("{:<w$}", cell);
+                }
+                println!();
+            }
+            println!(
+                "\n\"tested\": an end-to-end migrate-and-verify test runs against real servers; \"limited\": tested, with \
+                 limitations (weftcheck connectors SOURCE DEST); other pairs are refused (E003)\n\nNot available:"
+            );
+            for c in engines::CANDIDATES {
+                println!("  {:<14}{}: {}", c.name, c.status.as_str(), c.reason);
+            }
         }
-        println!();
+        (Some(name), None) => {
+            let e = match resolve(name) {
+                Ok(e) => e,
+                Err(why) => {
+                    eprintln!("{why}");
+                    return 1;
+                }
+            };
+            let j = doc["engines"]
+                .as_array()
+                .and_then(|a| a.iter().find(|x| x["name"] == name))
+                .cloned()
+                .unwrap_or_default();
+            if as_json {
+                println!("{j:#}");
+                return 0;
+            }
+            let d = e.descriptor();
+            println!(
+                "{} ({}, {}) — connector {}",
+                d.display,
+                d.name,
+                d.family.as_str(),
+                d.connector
+            );
+            println!("tested against: {}", d.tested_versions);
+            println!("source: {}\ndestination: {}", d.source.as_str(), d.destination.as_str());
+            println!(
+                "authentication: {}",
+                d.auth.iter().map(|a| a.as_str()).collect::<Vec<_>>().join("; ")
+            );
+            println!("capabilities:");
+            for (k, v) in j["capabilities"].as_object().into_iter().flatten() {
+                println!(
+                    "  {k:<24}{}",
+                    v.as_str().map(String::from).unwrap_or_else(|| v.to_string())
+                );
+            }
+            println!(
+                "privileges:\n  as a source: {}\n  as a destination: {}",
+                d.source_privileges, d.destination_privileges
+            );
+            if let Some(m) = d.mapping {
+                println!("mapping: {m}");
+            }
+            for l in d.limitations {
+                println!("limitation: {l}");
+            }
+            let to: Vec<_> = compat::MATRIX
+                .iter()
+                .filter(|p| p.source == e)
+                .map(|p| p.destination.to_string())
+                .collect();
+            let from: Vec<_> = compat::MATRIX
+                .iter()
+                .filter(|p| p.destination == e)
+                .map(|p| p.source.to_string())
+                .collect();
+            println!("migrates to: {}\nmigrates from: {}", to.join(", "), from.join(", "));
+        }
+        (Some(s), Some(d)) => {
+            let (s, d) = match (resolve(s), resolve(d)) {
+                (Ok(s), Ok(d)) => (s, d),
+                (Err(why), _) | (_, Err(why)) => {
+                    eprintln!("refused: {why}");
+                    return 1;
+                }
+            };
+            match compat::check(s, d) {
+                Ok(()) => {
+                    let p = compat::path(s, d).expect("checked");
+                    println!("{s} → {d}: {} (evidence: {})", p.status.as_str(), p.evidence);
+                    for n in p.notes {
+                        println!("  note: {n}");
+                    }
+                    for (role, e) in [("source", s), ("destination", d)] {
+                        for l in e.descriptor().limitations {
+                            println!("  {role} limitation: {l}");
+                        }
+                    }
+                }
+                Err(why) => {
+                    eprintln!("refused: {s} → {d}: {why}");
+                    return 1;
+                }
+            }
+        }
     }
-    println!(
-        "\n\"tested\": an end-to-end migrate-and-verify test runs against real servers; other pairs are refused (E003)"
-    );
+    0
 }
 
 fn print_diagnostics(path: &Path, diags: &[Diagnostic]) {

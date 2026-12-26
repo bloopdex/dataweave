@@ -22,7 +22,7 @@ const SESSION: &str = "SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET Int
                        SET extra_float_digits = 1; SET bytea_output = 'hex'";
 
 fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
-    let Location::Postgres(url) = &ep.location else {
+    let Location::Server(url) = &ep.location else {
         return Err(Error::internal("PostgreSQL adapter given a non-PostgreSQL endpoint"));
     };
     let mut cfg = Config::new();

@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod compat;
+pub mod engines;
 pub mod error;
 pub mod events;
 pub mod expr;

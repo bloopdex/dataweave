@@ -32,41 +32,63 @@ database. State that must survive a crash lives in the destination, next to the 
 
 | Crate | Responsibility | Depends on |
 |---|---|---|
-| `weftcheck-core` | canonical model (schema IR, types, values, canonical encoding), spec parsing, expression language (lexer, parser, checker, evaluator), compiler to `Plan`, executor and verifier over adapter traits, ledger and report models, error model | serde, toml, serde_json, bigdecimal, blake3, uuid |
-| `weftcheck-postgres` | PostgreSQL source and destination adapter: catalog discovery, paging, batch writes, ledger, TLS | core, postgres, rustls |
-| `weftcheck-sqlite` | SQLite destination adapter: catalog discovery of STRICT tables, batch writes, ledger, file lock | core, rusqlite (bundled) |
-| `weftcheck-cli` | argument parsing, wiring adapters, rendering, logging, exit codes | all of the above, clap |
-| `weftcheck-testkit` (dev only) | starts throwaway PostgreSQL clusters for integration tests | — |
+| `weftcheck-core` | canonical model, engine descriptors (`engines`), spec parsing, expression language, compiler to `Plan`, executor and verifier over the adapter traits, compatibility matrix, ledger and report models, error model | serde, toml, serde_json, bigdecimal, blake3 |
+| `weftcheck-postgres` | PostgreSQL source and destination: catalog discovery, keyset paging, batch writes, ledger, TLS | core, postgres, rustls |
+| `weftcheck-mysql` | MySQL and MariaDB source and destination | core, mysql |
+| `weftcheck-sqlite` | SQLite source and destination (STRICT tables) | core, rusqlite (bundled) |
+| `weftcheck-connectors` | the registry: the only code mapping an engine to its adapter | core and every adapter |
+| `weftcheck-cli` | the `weftcheck` command | core, connectors, clap |
+| `weftcheck-server` | `weftcheck-server`: HTTP API, accounts, sealed credentials, jobs, schedules, the dashboard | core, connectors, axum, rusqlite |
+| `weftcheck-testkit` (dev only) | starts throwaway database servers for integration tests | — |
 
-Dependency direction is inward: `core` knows nothing about PostgreSQL, SQLite or the terminal.
+Dependency direction is inward: `core` knows no database, terminal or network.
 
-## Adapter interfaces (in `core`)
+## Engine descriptors (ADR-011)
 
-```rust
-trait SourceAdapter {
-    fn discover(&mut self) -> Result<Dataset>;                       // canonical schema of the source schema
-    fn page(&mut self, q: &PageQuery, after: Option<&KeyBound>) -> Result<Vec<SourceRow>>;
-    fn begin_snapshot(&mut self) -> Result<()>;                       // verification: one REPEATABLE READ txn
-    fn scan_range(&mut self, q: &PageQuery, low, high, sink) -> Result<()>;
-    fn query_scalar(&mut self, sql: &str) -> Result<Value>;           // invariants (read-only session)
-}
-trait DestinationAdapter {
-    fn discover(&mut self) -> Result<Dataset>;
-    fn ensure_ledger(&mut self) -> Result<()>;
-    fn lock(&mut self, migration: &str) -> Result<()>;                // advisory lock / file lock
-    fn ledger(&mut self) -> &mut dyn LedgerStore;                     // reads and appends
-    fn write_batch(&mut self, batch: &WriteBatch, entry: &BatchEntry) -> Result<()>;  // ONE transaction
-    fn begin_snapshot(&mut self) -> Result<()>;
-    fn scan(&mut self, table, columns, sink) -> Result<()>;
-    fn dangling(&mut self, rel: &RelationshipCheck) -> Result<DanglingReport>;
-    fn row_count(&mut self, table) -> Result<u64>;
-    fn query_scalar(&mut self, sql: &str) -> Result<Value>;
-}
-```
+Every implemented engine has a `Descriptor` in `weftcheck_core::engines`. It states, as data:
+- the engine's family (relational, document, key-value, and so on);
+- whether it can be a source and a destination, and how well;
+- how a spec addresses it;
+- the authentication methods it implements;
+- its **capabilities**: catalog discovery, foreign keys, transactional batches, snapshot kind, invariant queries,
+  resume, exclusive lock, TLS;
+- its destination value rules;
+- least privileges for each role;
+- its mapping to the canonical model, if it is not relational (ADR-012);
+- its limitations.
 
-The executor and verifier are written once against these traits. Engine-specific behaviour (text formats,
-identifier quoting, catalog queries, type mapping) lives in the adapters, each of which maps its native types
-**into** the canonical model and declares its own conversion rules.
+The spec loader, `plan::convert`, the compatibility matrix, `weftcheck connectors`, `GET /api/v1/connectors` and
+the dashboard all read descriptors. None of them assumes that two engines behave alike. Engines that were evaluated
+but are not implemented are `CANDIDATES` with a status and a reason, and naming one is refused with that reason.
+
+Adding an engine means:
+- an `Engine` variant and its descriptor;
+- a connector crate implementing `Source` and/or `Destination`;
+- one registry arm in `weftcheck-connectors`;
+- matrix rows added in the same change as the workflow test that proves them.
+
+The executor, the verifier, the ledger protocol, the CLI, the API and the dashboard do not change.
+
+## Adapter interfaces (in `core::adapter`)
+
+`Source`:
+- `discover`;
+- keyset `page`s in the source's key order;
+- `key_is_unique`;
+- a read-only snapshot (`begin_snapshot`/`end_snapshot`), with range `scan`s and `query_scalar` inside it;
+- `reconnect`.
+
+`Destination`:
+- `discover`;
+- the run `lock`;
+- `ensure_ledger` and the ledger reads and appends;
+- `write_batch`, which commits rows, rejects and the batch record in **one** transaction;
+- a snapshot with `scan`, `dangling` and `query_scalar`;
+- `reconnect`.
+
+The executor and verifier are written once against these traits. Engine-specific behaviour lives in the adapters
+and in their descriptors: text formats, identifier quoting, catalog queries, type mapping, value rules.
+Each adapter maps its native types **into** the canonical model.
 
 ## Canonical model
 

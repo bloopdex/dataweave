@@ -185,15 +185,10 @@ async fn system(State(s): State<Shared>, _a: Auth) -> ApiResult<Json<J>> {
     })))
 }
 
-/// The tested compatibility matrix (public: it is the same as `weftcheck connectors --json`).
+/// Engines, their declared capabilities, the candidates and the tested matrix (public: the same document as
+/// `weftcheck connectors --json`).
 async fn connectors() -> Json<J> {
-    use weftcheck_core::compat;
-    Json(json!({
-        "format": "weftcheck.connectors/v1",
-        "sources": compat::sources().iter().map(|e| e.to_string()).collect::<Vec<_>>(),
-        "destinations": compat::destinations().iter().map(|e| e.to_string()).collect::<Vec<_>>(),
-        "paths": compat::MATRIX.iter().map(|p| json!({ "source": p.source.to_string(), "destination": p.destination.to_string(), "evidence": p.evidence })).collect::<Vec<_>>(),
-    }))
+    Json(weftcheck_core::compat::document())
 }
 
 /// Connections (without passwords), migrations and schedules as one JSON document.
