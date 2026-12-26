@@ -10,6 +10,7 @@
 - [server.md](server.md): running the dashboard and API server, remote access, containers
 - [api.md](api.md): the HTTP API v1
 - [compatibility.md](compatibility.md) and [type-mapping.md](type-mapping.md): engines, tested paths, type mapping
+- [connectors/](connectors/): one page per 3.0 engine (CockroachDB, TiDB, SQL Server, MongoDB, Redis, Valkey)
 - [limitations.md](limitations.md): what Weftcheck does not do
 
 **Design and evidence**
@@ -19,6 +20,7 @@
 - [testing.md](testing.md): test layers and the E1–E5 evidence
 - [performance.md](performance.md): benchmark and baseline
 - [maintenance.md](maintenance.md): handover, procedures, outstanding issues, evolution candidates
+- [3.0/](3.0/): the database and ecosystem research, and the YugabyteDB evaluation
 - [2.0/](2.0/): the 2.0 audit, database research, feature evaluation, security review, status and completion report
 - [project/](project/): the 1.0 completion report, Phase 0 report (22 sections), Source of Truth change proposal
 - [research/phase-0-research.md](research/phase-0-research.md): the research behind the design

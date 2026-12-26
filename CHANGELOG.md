@@ -6,7 +6,21 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
-## Unreleased
+## 3.0.0
+
+Weftcheck 3.0 grows from four engines to ten: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey join
+PostgreSQL, MySQL, MariaDB and SQLite, on 68 tested source → destination paths (docs/compatibility.md). Engines
+declare their capabilities (ADR-011), and the CLI, the API and the dashboard read them. The dashboard adds the
+ecosystem overview, a compatibility advisor, a schema explorer and a column mapper. 31 more engines were
+evaluated and are refused with the reason (docs/3.0/ecosystem-research.md).
+
+**Upgrading from 2.0.**
+- Specs, ledgers and the JSON formats are unchanged (spec `version = 1`, ledger format 1, `weftcheck.*/v1`).
+  The server's state database is migrated on start (keyspaces for Redis and Valkey connections).
+- `GET /api/v1/connections/{id}/schema` now returns at most 50 tables per call by default (at most 200 with
+  `limit`); page with `offset`. A client that expected every table in one response must page.
+- A migration body that is not valid TOML on its own is refused (security fix, below).
+- See docs/limitations.md, "Engines (3.0)", for what is tested where and what each engine does not preserve.
 
 ### Added
 - Engine descriptors (ADR-011): each engine declares its family, roles, addressing, authentication, capabilities,
