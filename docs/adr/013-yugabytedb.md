@@ -80,3 +80,8 @@
 
 **Amendment (3.0, ecosystem research).** Its candidate status is now `evaluated, deferred` (ADR-011 amendment)
 instead of `planned`. The registration requirements above are unchanged.
+
+**Amendment (3.1, identity).** The identity requirement of point 3 is met by ADR-015. The PostgreSQL connector
+identifies YugabyteDB (`-YB-` in `version()` together with `yb_servers()`), and refuses `engine = "postgres"` on it.
+Until YugabyteDB is registered, the refusal names it and points to the candidate list. The 3.0 evaluation test,
+which ran the connector unchanged against YugabyteDB, now checks that refusal.

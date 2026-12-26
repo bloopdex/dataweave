@@ -28,7 +28,6 @@ All limitations are in [limitations.md](limitations.md). These need a decision o
 
 | Issue | Impact | Next step |
 |---|---|---|
-| The PostgreSQL connector does not check which server answered | `engine = "postgres"` on CockroachDB or YugabyteDB gets PostgreSQL's lock and snapshot behaviour | check `version()` at connect, as the MySQL connector does; required for YugabyteDB (ADR-013) |
 | YugabyteDB is evaluated, not registered | it is refused (E010) | the ADR-013 requirements, then [3.0/ecosystem-research.md](3.0/ecosystem-research.md) §7 |
 | Engines without a Windows build | TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
 | argon2 0.6 and chacha20poly1305 0.11 (PRs #12, #14) | the dependency updates stay open | known-answer vectors proving existing hashes and sealed secrets still open, then merge |

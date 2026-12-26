@@ -81,11 +81,14 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 
 ## Engines (3.0)
 
-- **Server identity is checked only for some engines.** MySQL, MariaDB and TiDB connections compare the server's
-  version string with the spec's engine, and Redis and Valkey read `server_name`. The PostgreSQL connector does
-  not: `engine = "postgres"` accepts a CockroachDB or YugabyteDB server, and the run lock and snapshot behaviour
-  then follow PostgreSQL's, not the real engine's (CockroachDB's advisory locks do not exclude). Name the engine
-  correctly. YugabyteDB is not registered (ADR-013); its registration needs this check.
+- **Server identity.** The connectors that serve several products over one protocol check which server answered:
+  - PostgreSQL and CockroachDB: two signals per product (ADR-015);
+  - MySQL, MariaDB and TiDB: the version string. A server whose version names neither MariaDB nor TiDB is taken
+    as MySQL;
+  - Redis and Valkey: `server_name`.
+
+  A server or proxy that deliberately imitates another product is not detected. TLS `verify-full` authenticates
+  the host, not the product.
 - **Paths tested only on Linux.** TiDB, SQL Server, Redis and Valkey have no Windows build or run as Linux
   containers. Their paths are tested in Linux CI only; on Windows they are skipped with a notice.
 - **Limited paths.** Paths to and from MongoDB go through the collection's validator and one Json column for

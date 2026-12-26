@@ -5,6 +5,7 @@
 
 mod catalog;
 mod destination;
+mod identity;
 mod source;
 mod tls;
 
@@ -44,6 +45,9 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
         }
     }
     .map_err(|e| pg_error(e, &ep.describe()))?;
+    // Identified before anything else is sent: every engine-specific branch after this relies on it.
+    let signals = identity::read(&mut client).map_err(|e| pg_error(e, &ep.describe()))?;
+    identity::check(ep.engine, &identity::identify(&signals), &ep.describe())?;
     let mut setup = SESSION.to_string();
     if read_only {
         setup.push_str("; SET default_transaction_read_only = on");
