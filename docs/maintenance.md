@@ -1,23 +1,26 @@
 # Maintenance
 
-Handover for Weftcheck 2.0.0 (2026-12-26). The 1.0 handover text below is kept where it still applies.
+Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where it still applies.
 
 ## Status
 
 `[FACT]`
 - **MAINTENANCE.** The repository is https://github.com/bloopdex/dataweave (public), default branch `main`.
-  Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`.
+  Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`. A manual run of that
+  workflow, given a version, builds a release candidate and publishes nothing.
 - The crates are not published to crates.io (`publish = false`). The container image is `ghcr.io/bloopdex/weftcheck`.
-- The feature status is in [2.0/status.md](2.0/status.md), and the security review is in
-  [2.0/security-review.md](2.0/security-review.md).
+- The 3.0 engine research is in [3.0/database-research.md](3.0/database-research.md) and
+  [3.0/ecosystem-research.md](3.0/ecosystem-research.md). The 2.0 feature status and security review are in
+  [2.0/status.md](2.0/status.md) and [2.0/security-review.md](2.0/security-review.md).
 
 ## Supported
 
-- PostgreSQL, MySQL 8.4, MariaDB 11.8 and SQLite: the 16 paths in [compatibility.md](compatibility.md).
+- PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey: the 68 paths in
+  [compatibility.md](compatibility.md).
 - The CLI commands. Capabilities are in CHANGELOG.md; the contract is in cli.md and spec-language.md.
 - `weftcheck-server` and the dashboard ([server.md](server.md), [api.md](api.md)).
-- Tested on Linux CI (all engines as service containers) and Windows (locally with all engines; on CI, PostgreSQL
-  and SQLite).
+- Tested on Linux CI with every engine required, and on Windows CI with PostgreSQL, SQLite, CockroachDB and
+  MongoDB required. `bash ci/engines.sh list` shows what each job requires ([testing.md](testing.md)).
 
 ## Known limitations and outstanding issues
 
@@ -25,25 +28,27 @@ All limitations are in [limitations.md](limitations.md). These need a decision o
 
 | Issue | Impact | Next step |
 |---|---|---|
-| CI has never run on a hosted runner | Linux and macOS untested | push to a host, run `.github/workflows/ci.yml`, fix what fails |
-| Only PostgreSQL 18.7 tested | the catalog queries may differ on older versions | add a version matrix (e.g. 14–18) to CI |
+| The PostgreSQL connector does not check which server answered | `engine = "postgres"` on CockroachDB or YugabyteDB gets PostgreSQL's lock and snapshot behaviour | check `version()` at connect, as the MySQL connector does; required for YugabyteDB (ADR-013) |
+| YugabyteDB is evaluated, not registered | it is refused (E010) | the ADR-013 requirements, then [3.0/ecosystem-research.md](3.0/ecosystem-research.md) §7 |
+| Engines without a Windows build | TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
+| argon2 0.6 and chacha20poly1305 0.11 (PRs #12, #14) | the dependency updates stay open | known-answer vectors proving existing hashes and sealed secrets still open, then merge |
 | `timestamp(p)`/`time(p)` precision not modelled | rounding is caught by verification, not refused before writing | model the precision in `CanonicalType` and add a runtime check |
 | A schema change refusing a resume is named, not diffed | the user must find the change | store `Plan::describe()` in the ledger (ledger format 2) and diff it |
 | RLS on the destination is untested | verification could report hidden rows as missing | add an e2e test with a policy |
-| Single-threaded executor | 55k rows/s on the benchmark | overlap reading and writing; see [performance.md](performance.md) |
+| Single-threaded executor | see [performance.md](performance.md) | overlap reading and writing |
 
 ## Reproducing
 
 ```sh
-# PostgreSQL binaries: any 18.x; the tests run initdb/pg_ctl themselves (no Docker, no service).
-export WEFTCHECK_PG_BIN=/path/to/postgresql/bin
-export WEFTCHECK_REQUIRE_PG=1          # fail, never skip, when PostgreSQL is missing
+bash ci/engines.sh list                # which engines this machine is configured for
+bash ci/engines.sh available           # run every configured engine's suite, each one required
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features  # 82 tests; the benchmark is ignored
 cargo test --release -p weftcheck-postgres --test bench -- --ignored --nocapture   # E5 benchmark
 cargo deny check                       # advisories, bans, licenses, sources
 ```
+
+The engine variables are in [testing.md](testing.md).
 
 `rust-toolchain.toml` selects the stable channel (1.0.0 was built and tested with 1.99.1). The minimum is
 `rust-version = "1.89"`; it is declared but has not been tested. Dependencies are pinned in `Cargo.lock`, which is committed.
@@ -85,6 +90,10 @@ cargo deny check                       # advisories, bans, licenses, sources
    - move the CHANGELOG "Unreleased" entries under `## X.Y.Z — date`;
    - re-run the benchmarks if performance-relevant code changed, and update performance.md;
    - merge through a pull request with all checks passing;
+   - build a release candidate: run the release workflow by hand on `main` with the version
+     (`gh workflow run release.yml -f version=X.Y.Z`). It runs the same checks and builds, and uploads the
+     archives, `SHA256SUMS` and the notes as the run's `release` artifact, without publishing. Download it,
+     check the checksums, and run the binaries;
    - tag `main` with `vX.Y.Z` and push the tag. The release workflow checks the versions and the changelog, runs
      every CI gate, and publishes archives, `SHA256SUMS`, the GitHub release and the GHCR image. Check the
      workflow's result before announcing anything.

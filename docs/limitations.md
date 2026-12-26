@@ -4,9 +4,11 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 
 ## Scope
 
-- **Engines:** PostgreSQL, MySQL, MariaDB and SQLite, as sources and as destinations (SQLite destinations: STRICT
-  tables, E119; MySQL/MariaDB destinations: InnoDB, E120). Every pair is tested end to end: see
-  [compatibility.md](compatibility.md) for versions, and for the engine-specific limits of each path.
+- **Engines:** PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey, as
+  sources and as destinations, on the 68 paths in [compatibility.md](compatibility.md) (SQLite destinations: STRICT
+  tables, E119; MySQL/MariaDB destinations: InnoDB, E120). Every listed pair is tested end to end; the page gives
+  the versions and each path's limits. Engines that were evaluated but not implemented are refused with the reason
+  (E010).
 - **One source table per target.** No joins, no merging several tables into one, no nesting of child rows.
 - **Insert only.** No upserts, updates or deletes, ever (ADR-008). A new run needs empty destination tables unless
   `allow_nonempty_destination = true`.
@@ -76,6 +78,21 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 - Invariant results show the scalar each query returned.
 - Errors relayed from the database can quote the value the server refused. See [security.md](security.md).
 - There is no option to include row values in reports.
+
+## Engines (3.0)
+
+- **Server identity is checked only for some engines.** MySQL, MariaDB and TiDB connections compare the server's
+  version string with the spec's engine, and Redis and Valkey read `server_name`. The PostgreSQL connector does
+  not: `engine = "postgres"` accepts a CockroachDB or YugabyteDB server, and the run lock and snapshot behaviour
+  then follow PostgreSQL's, not the real engine's (CockroachDB's advisory locks do not exclude). Name the engine
+  correctly. YugabyteDB is not registered (ADR-013); its registration needs this check.
+- **Paths tested only on Linux.** TiDB, SQL Server, Redis and Valkey have no Windows build or run as Linux
+  containers. Their paths are tested in Linux CI only; on Windows they are skipped with a notice.
+- **Limited paths.** Paths to and from MongoDB go through the collection's validator and one Json column for
+  other fields (ADR-012). Redis and Valkey have no snapshot reads, so a change after the copy makes verification
+  not established. Each path's notes say what it does not preserve.
+- **MongoDB** needs a replica set, a validator on each destination collection (E121) and one scalar BSON type
+  for `_id`. A snapshot is consistent only within the server's snapshot history window (5 minutes by default).
 
 ## Server and dashboard (2.0)
 
