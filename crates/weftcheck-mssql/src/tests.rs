@@ -46,7 +46,7 @@ fn datetime_ticks_read_as_sql_server_shows_them() {
     .unwrap()
     {
         Value::Timestamp(Bounded::Finite(us)) => calendar::decompose(us).1 / 1000,
-        v => panic!("{v:?}"),
+        v => panic!("expected a timestamp, got {}", v.type_name()),
     };
     assert_eq!([ms(0), ms(1), ms(2), ms(3), ms(299)], [0, 3, 7, 10, 997]);
 }
