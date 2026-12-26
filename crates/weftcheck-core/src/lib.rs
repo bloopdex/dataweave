@@ -1,11 +1,14 @@
 //! Weftcheck core: the canonical model, the mapping language, the compiler, and the executor and verifier
 //! written against adapter traits. No I/O happens here except through those traits.
 
+pub mod adapter;
 pub mod error;
 pub mod events;
 pub mod expr;
 pub mod model;
 pub mod plan;
+pub mod run;
+pub mod verify;
 
 pub use error::{Diagnostic, Error, ErrorKind, Result, Severity};
 

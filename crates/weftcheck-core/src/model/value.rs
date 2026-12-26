@@ -2,6 +2,7 @@
 //! and the equality and ordering derived from it (§6). This module is the single definition of "equal".
 
 use super::calendar;
+use super::schema::CanonicalType;
 use bigdecimal::BigDecimal;
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -213,6 +214,43 @@ impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         self.encoded() == other.encoded()
     }
+}
+
+/// Parses a value of type `ty` from its canonical text form (§5) or from PostgreSQL's `::text` output under the
+/// session settings Weftcheck uses (ISO dates, UTC, hex bytea). `None` if the text is not a value of that type.
+pub fn parse_text(s: &str, ty: &CanonicalType) -> Option<Value> {
+    fn bounded<T>(s: &str, f: impl Fn(&str) -> Option<T>) -> Option<Bounded<T>> {
+        match s {
+            "infinity" => Some(Bounded::Infinity),
+            "-infinity" => Some(Bounded::NegInfinity),
+            _ => f(s).map(Bounded::Finite),
+        }
+    }
+    use CanonicalType as C;
+    Some(match ty {
+        C::Bool => Value::Bool(match s {
+            "true" | "t" => true,
+            "false" | "f" => false,
+            _ => return None,
+        }),
+        C::Int { .. } => Value::Int(s.parse().ok()?),
+        C::Decimal { .. } => Value::Decimal(Dec::parse(s)?),
+        // A float4 is held as the f64 it widens to, so it round-trips exactly.
+        C::Float { bits: 32 } => Value::Float(match parse_float(s)? {
+            f if f.is_finite() => s.parse::<f32>().ok()? as f64,
+            f => f,
+        }),
+        C::Float { .. } => Value::Float(parse_float(s)?),
+        C::Text { fixed: true, .. } => Value::Text(s.trim_end_matches(' ').to_string()),
+        C::Text { .. } | C::Enum { .. } | C::Opaque => Value::Text(s.to_string()),
+        C::Bytes => Value::Bytes(parse_bytes_hex(s)?),
+        C::Date => Value::Date(bounded(s, calendar::parse_date)?),
+        C::Time => Value::Time(calendar::parse_time(s)?),
+        C::Timestamp => Value::Timestamp(bounded(s, calendar::parse_timestamp)?),
+        C::TimestampTz => Value::TimestampTz(bounded(s, calendar::parse_timestamptz)?),
+        C::Uuid => Value::Uuid(parse_uuid(s)?),
+        C::Json { .. } => Value::Json(parse_json(s)?),
+    })
 }
 
 /// PostgreSQL orders NaN above every number and treats NaN = NaN.
@@ -443,6 +481,78 @@ mod tests {
                 assert!(!ok, "{s}");
             }
         }
+    }
+
+    #[test]
+    fn parse_text_reads_canonical_and_postgres_forms() {
+        use CanonicalType as C;
+        let txt = |s: &str, ty: &C| parse_text(s, ty).map(|v| v.to_text().unwrap());
+        let cases: &[(&str, C, &str)] = &[
+            ("t", C::Bool, "true"),
+            ("-9223372036854775808", C::Int { bits: 64 }, "-9223372036854775808"),
+            (
+                "1.50",
+                C::Decimal {
+                    precision: None,
+                    scale: None,
+                },
+                "1.50",
+            ),
+            (
+                "NaN",
+                C::Decimal {
+                    precision: None,
+                    scale: None,
+                },
+                "NaN",
+            ),
+            ("1e+21", C::Float { bits: 64 }, "1e21"),
+            (
+                "ab  ",
+                C::Text {
+                    max_chars: Some(4),
+                    fixed: true,
+                },
+                "ab",
+            ),
+            ("\\xdeadbeef", C::Bytes, "\\xdeadbeef"),
+            ("0044-03-15 BC", C::Date, "-0043-03-15"),
+            ("-0043-03-15", C::Date, "-0043-03-15"),
+            ("infinity", C::Date, "infinity"),
+            ("24:00:00", C::Time, "24:00:00"),
+            ("2024-05-01 10:00:00.5", C::Timestamp, "2024-05-01T10:00:00.5"),
+            ("2024-05-01T10:00:00", C::Timestamp, "2024-05-01T10:00:00"),
+            ("2024-05-01 10:00:00+00", C::TimestampTz, "2024-05-01T10:00:00Z"),
+            ("2024-05-01T10:00:00Z", C::TimestampTz, "2024-05-01T10:00:00Z"),
+            ("-infinity", C::TimestampTz, "-infinity"),
+            (
+                "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+                C::Uuid,
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            ),
+            (
+                "{\"b\": 1, \"a\": [true]}",
+                C::Json { binary: true },
+                "{\"a\":[true],\"b\":1}",
+            ),
+        ];
+        for (input, ty, want) in cases {
+            assert_eq!(txt(input, ty).as_deref(), Some(*want), "{input} as {ty}");
+        }
+        for (input, ty) in [
+            ("yes", C::Bool),
+            ("1.5", C::Int { bits: 64 }),
+            ("2024-02-30", C::Date),
+            ("xyz", C::Uuid),
+            ("\\xabc", C::Bytes),
+        ] {
+            assert!(parse_text(input, &ty).is_none(), "{input} as {ty}");
+        }
+        // float4 values are widened exactly.
+        assert_eq!(
+            parse_text("0.1", &C::Float { bits: 32 }),
+            Some(Value::Float(0.1f32 as f64))
+        );
     }
 
     #[test]
