@@ -87,6 +87,7 @@ instead, and CI sets every one, so a missing database never passes silently.
 | PostgreSQL | `WEFTCHECK_PG_BIN` (or `PATH`), `WEFTCHECK_REQUIRE_PG=1` | `initdb`/`pg_ctl` on a free port |
 | MySQL, MariaDB | `WEFTCHECK_MYSQL_BIN`/`WEFTCHECK_MARIADB_BIN`, or `WEFTCHECK_MYSQL_URL`/`WEFTCHECK_MARIADB_URL` (`root@host:port`); `WEFTCHECK_REQUIRE_MYSQL=1` | binaries locally; service containers in CI |
 | TiDB | `WEFTCHECK_TIDB_URL` (`root@host:port`), `WEFTCHECK_REQUIRE_TIDB=1` | an existing server only (no Windows build): CI starts `pingcap/tidb:v8.5.8`, pinned by digest, with `ci/tidb.toml` (self-signed TLS), on Linux. The testkit turns on `tidb_enable_check_constraint`. |
+| SQL Server | `WEFTCHECK_MSSQL_URL` (`sa@host:port`), `WEFTCHECK_MSSQL_SA_PASSWORD`, `WEFTCHECK_REQUIRE_MSSQL=1` | an existing server only: CI starts SQL Server 2022 CU27 (Developer edition), pinned by digest, with a password generated and masked for the job. The testkit creates each database with a UTF-8 collation and snapshot isolation, and a least-privilege login. |
 | CockroachDB | `WEFTCHECK_CRDB_BIN` (the directory holding `cockroach`), `WEFTCHECK_REQUIRE_CRDB=1` | a secure-mode single node with its own CA; root works through `cockroach sql` with a client certificate, and tests connect as a password user over TLS. CI downloads the official binary and checks a pinned SHA-256. |
 
 Per-connector suites:

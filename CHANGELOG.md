@@ -29,6 +29,15 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
     Windows build;
   - snapshot reads without `READ ONLY`, which TiDB rejects; the source user should hold only `SELECT`;
   - see docs/connectors/tidb.md.
+- **Microsoft SQL Server 2022** as a source and a destination (engine `sqlserver`, new crate `weftcheck-mssql`):
+  - 13 new paths, to and from every other engine and SQL Server to SQL Server (49 in all), tested in the Linux CI
+    job against the official container;
+  - exact reads of `numeric`, `money` and `datetime2`; sub-microsecond values stop the run instead of rounding;
+  - values SQL Server would silently change are rejected per row: UTF-16 length, non-ASCII in a non-UTF-8
+    `varchar`, `datetime` ticks, `smalldatetime` minutes, `binary(n)` padding;
+  - identity columns through `SET IDENTITY_INSERT`, the run lock through `sp_getapplock`, and verification in
+    SNAPSHOT isolation;
+  - see docs/connectors/sqlserver.md.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example

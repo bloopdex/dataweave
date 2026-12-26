@@ -32,7 +32,7 @@ const fn p(source: Engine, destination: Engine, evidence: &'static str) -> Path 
 /// Where the evidence for every path lives.
 const MATRIX_TEST: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
-use Engine::{Cockroach, Mariadb, Mysql, Postgres, Sqlite, Tidb};
+use Engine::{Cockroach, Mariadb, Mssql, Mysql, Postgres, Sqlite, Tidb};
 
 pub const MATRIX: &[Path] = &[
     p(Postgres, Postgres, MATRIX_TEST),
@@ -71,6 +71,19 @@ pub const MATRIX: &[Path] = &[
     p(Mariadb, Tidb, MATRIX_TEST),
     p(Sqlite, Tidb, MATRIX_TEST),
     p(Cockroach, Tidb, MATRIX_TEST),
+    p(Mssql, Mssql, MATRIX_TEST),
+    p(Mssql, Postgres, MATRIX_TEST),
+    p(Mssql, Mysql, MATRIX_TEST),
+    p(Mssql, Mariadb, MATRIX_TEST),
+    p(Mssql, Sqlite, MATRIX_TEST),
+    p(Mssql, Cockroach, MATRIX_TEST),
+    p(Mssql, Tidb, MATRIX_TEST),
+    p(Postgres, Mssql, MATRIX_TEST),
+    p(Mysql, Mssql, MATRIX_TEST),
+    p(Mariadb, Mssql, MATRIX_TEST),
+    p(Sqlite, Mssql, MATRIX_TEST),
+    p(Cockroach, Mssql, MATRIX_TEST),
+    p(Tidb, Mssql, MATRIX_TEST),
 ];
 
 /// Engines that can be read from, and written to, by some path.

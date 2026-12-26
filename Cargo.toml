@@ -15,6 +15,7 @@ weftcheck-core = { path = "crates/weftcheck-core" }
 weftcheck-postgres = { path = "crates/weftcheck-postgres" }
 weftcheck-sqlite = { path = "crates/weftcheck-sqlite" }
 weftcheck-mysql = { path = "crates/weftcheck-mysql" }
+weftcheck-mssql = { path = "crates/weftcheck-mssql" }
 weftcheck-connectors = { path = "crates/weftcheck-connectors" }
 weftcheck-testkit = { path = "crates/weftcheck-testkit" }
 serde = { version = "1", features = ["derive"] }
@@ -35,6 +36,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rustls-native-certs = "0.8"
 rcgen = "0.14"
+tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

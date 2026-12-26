@@ -175,13 +175,14 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 6] = [
+    pub const ALL: [Engine; 7] = [
         Engine::Postgres,
         Engine::Mysql,
         Engine::Mariadb,
         Engine::Sqlite,
         Engine::Cockroach,
         Engine::Tidb,
+        Engine::Mssql,
     ];
 
     pub fn descriptor(self) -> &'static Descriptor {
@@ -417,6 +418,52 @@ pub static DESCRIPTORS: &[Descriptor] = &[
             "spatial and SET columns are Opaque",
         ],
     },
+    Descriptor {
+        engine: Engine::Mssql,
+        name: "sqlserver",
+        display: "Microsoft SQL Server",
+        family: Family::Relational,
+        connector: "weftcheck-mssql",
+        tested_versions: "2022 (CI: Linux container)",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["sqlserver://", "mssql://"],
+            default_port: 1433,
+            schema_is_database: false,
+            default_schema: "dbo",
+            ledger: Ledger::OwnSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            snapshot: Snapshot::Bounded(
+                "a SNAPSHOT-isolation transaction: the database needs ALLOW_SNAPSHOT_ISOLATION ON, and the snapshot \
+                 lasts while tempdb keeps its row versions",
+            ),
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: false,
+            text_refuses_nul: false,
+            range: Some(mssql_range),
+        },
+        source_privileges: "CONNECT; SELECT on the mapped tables (SQL Server cannot mark a session read-only: grant \
+                            nothing more)",
+        destination_privileges: "CONNECT; SELECT and INSERT on the mapped tables; CREATE SCHEMA and CREATE TABLE on \
+                                 the database (once, for the ledger schema); ALTER on a table whose identity column is \
+                                 assigned (SET IDENTITY_INSERT)",
+        mapping: None,
+        limitations: &[
+            "verification needs ALLOW_SNAPSHOT_ISOLATION ON in both databases it reads",
+            "datetime2(7), time(7) and datetimeoffset(7) values with sub-microsecond digits cannot be read: the run \
+             stops with an error instead of rounding",
+            "datetimeoffset is compared and written as a UTC instant: the original offset is not preserved",
+            "datetime is read as SQL Server shows it (.000/.003/.007 ms) and only such values are written to it",
+            "varchar and char with a non-UTF-8 collation accept only ASCII text (other characters would be replaced); \
+             use nvarchar or a UTF-8 collation",
+            "xml, sql_variant, geography, geometry, hierarchyid and rowversion are Opaque: usable only through text()",
+        ],
+    },
 ];
 
 /// An evaluated engine that is not implemented (docs/3.0/database-research.md).
@@ -450,13 +497,6 @@ use Family::*;
 use Support::{Planned, Unsupported};
 
 pub static CANDIDATES: &[Candidate] = &[
-    c(
-        "mssql",
-        "Microsoft SQL Server",
-        Relational,
-        Planned,
-        "connector in development for 3.0",
-    ),
     c(
         "yugabytedb",
         "YugabyteDB",
@@ -659,6 +699,71 @@ pub fn pg_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
     }
 }
 
+/// SQL Server's ranges and the conversions it would otherwise make silently: replacing characters a non-UTF-8
+/// varchar cannot hold, padding binary(n), rounding datetime to 1/300 s and smalldatetime to the minute.
+pub fn mssql_range(c: &Column, v: &Value) -> Option<&'static str> {
+    let day = |y, m, d| calendar::days_from_civil(y, m, d);
+    let at = |y, m, d| calendar::compose(day(y, m, d), 0);
+    let ty = c.native.split(['(', ' ']).next().unwrap_or("");
+    // The declared length; None for (max) and unsized types.
+    let n = c
+        .native
+        .split_once('(')
+        .and_then(|(_, r)| r.split_once(')'))
+        .and_then(|(n, _)| n.parse::<usize>().ok());
+    match v {
+        Value::Float(f) if !f.is_finite() => Some("SQL Server cannot store NaN or infinity"),
+        Value::Decimal(Dec::NaN | Dec::Infinity | Dec::NegInfinity) => {
+            Some("SQL Server cannot store a NaN or infinite decimal")
+        }
+        Value::Date(Bounded::Infinity | Bounded::NegInfinity)
+        | Value::Timestamp(Bounded::Infinity | Bounded::NegInfinity)
+        | Value::TimestampTz(Bounded::Infinity | Bounded::NegInfinity) => Some("SQL Server cannot store infinity"),
+        Value::Date(Bounded::Finite(d)) if *d < day(1, 1, 1) || *d > day(9999, 12, 31) => {
+            Some("date outside SQL Server's range 0001-01-01 to 9999-12-31")
+        }
+        Value::Timestamp(Bounded::Finite(us)) | Value::TimestampTz(Bounded::Finite(us)) => match ty {
+            "datetime" if *us < at(1753, 1, 1) || *us >= at(10000, 1, 1) => {
+                Some("timestamp outside datetime's range 1753-01-01 to 9999-12-31")
+            }
+            "datetime" if us.rem_euclid(1000) != 0 || ![0, 3, 7].contains(&(us.rem_euclid(10_000) / 1000)) => {
+                Some("datetime stores 1/300 s: only millisecond endings .000, .003 and .007 are kept exactly")
+            }
+            "smalldatetime" if *us < at(1900, 1, 1) || *us >= at(2079, 6, 7) => {
+                Some("timestamp outside smalldatetime's range 1900-01-01 to 2079-06-06")
+            }
+            "smalldatetime" if us.rem_euclid(60_000_000) != 0 => {
+                Some("smalldatetime stores whole minutes: seconds would be rounded")
+            }
+            _ if *us < at(1, 1, 1) || *us >= at(10000, 1, 1) => {
+                Some("timestamp outside SQL Server's range 0001-01-01 to 9999-12-31")
+            }
+            _ => None,
+        },
+        Value::Time(us) if *us >= 86_400_000_000 => Some("SQL Server's time cannot store 24:00:00"),
+        Value::Text(s) => match ty {
+            "nvarchar" | "nchar" => n
+                .filter(|n| s.encode_utf16().count() > *n)
+                .map(|_| "text longer than the column's length in UTF-16 code units"),
+            "varchar" | "char" if c.native.to_ascii_uppercase().contains("UTF8") => n
+                .filter(|n| s.len() > *n)
+                .map(|_| "text longer than the column's length in bytes"),
+            "varchar" | "char" if !s.is_ascii() => Some(
+                "a varchar with a non-UTF-8 collation would replace non-ASCII characters: use nvarchar or a UTF-8 collation",
+            ),
+            _ => None,
+        },
+        Value::Bytes(b) => match ty {
+            "binary" => n
+                .filter(|n| b.len() != *n)
+                .map(|_| "binary(n) would pad the value with zero bytes: its length must be exactly n"),
+            "varbinary" => n.filter(|n| b.len() > *n).map(|_| "bytes longer than the column"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// MySQL's and MariaDB's documented ranges (DATE, DATETIME, TIMESTAMP), and the values they cannot store at all.
 /// TIMESTAMP is checked against the 2038 limit for both, though MariaDB 11.5+ goes further: one rule, the safe one.
 pub fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
@@ -694,6 +799,49 @@ pub fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sql_server_refuses_what_it_would_silently_change() {
+        let col = |native: &str| Column {
+            name: "c".into(),
+            ty: CanonicalType::text(),
+            native: native.into(),
+            nullable: true,
+            default: None,
+            identity: None,
+            generated: false,
+            sequence: None,
+            unsigned: false,
+            fraction_digits: None,
+        };
+        let text = |s: &str| Value::Text(s.into());
+        let ts = |ms: i128| Value::Timestamp(Bounded::Finite(ms * 1000));
+        // UTF-16 length: 🌍 is two code units.
+        assert!(mssql_range(&col("nvarchar(3)"), &text("🌍🌍")).is_some());
+        assert!(mssql_range(&col("nvarchar(4)"), &text("🌍🌍")).is_none());
+        assert!(mssql_range(&col("nvarchar(max)"), &text(&"🌍".repeat(9999))).is_none());
+        // Non-UTF-8 varchar: ASCII only; UTF-8 varchar: bytes.
+        assert!(mssql_range(&col("varchar(10) COLLATE Latin1_General_CI_AS"), &text("é")).is_some());
+        assert!(mssql_range(&col("varchar(10) COLLATE Latin1_General_CI_AS"), &text("plain")).is_none());
+        assert!(mssql_range(&col("varchar(2) COLLATE Latin1_General_100_CI_AS_SC_UTF8"), &text("é")).is_none());
+        assert!(mssql_range(&col("varchar(1) COLLATE Latin1_General_100_CI_AS_SC_UTF8"), &text("é")).is_some());
+        // datetime ticks and range; smalldatetime minutes.
+        assert!(mssql_range(&col("datetime"), &ts(3)).is_none());
+        assert!(mssql_range(&col("datetime"), &ts(7)).is_none());
+        assert!(mssql_range(&col("datetime"), &ts(1)).is_some());
+        assert!(
+            mssql_range(&col("datetime"), &ts(-10)).is_none(),
+            "23:59:59.990 the day before is a tick"
+        );
+        assert!(mssql_range(&col("datetime"), &ts(-9)).is_some(), ".991 is not");
+        assert!(mssql_range(&col("smalldatetime"), &ts(60_000)).is_none());
+        assert!(mssql_range(&col("smalldatetime"), &ts(1_000)).is_some());
+        // binary(n) pads; varbinary(n) does not.
+        assert!(mssql_range(&col("binary(4)"), &Value::Bytes(vec![1, 2])).is_some());
+        assert!(mssql_range(&col("varbinary(4)"), &Value::Bytes(vec![1, 2])).is_none());
+        assert!(mssql_range(&col("float"), &Value::Float(f64::NAN)).is_some());
+        assert!(mssql_range(&col("time(6)"), &Value::Time(86_400_000_000)).is_some());
+    }
 
     #[test]
     fn descriptors_are_complete_and_names_unique() {

@@ -66,18 +66,16 @@ impl MyServer {
                 "WEFTCHECK_REQUIRE_MYSQL"
             };
             if std::env::var(require).as_deref() == Ok("1") {
-                panic!(
-                    "{require}=1 but no {} server is configured (WEFTCHECK_{}_BIN or _URL)",
-                    flavor.name(),
-                    flavor.name().to_uppercase()
-                );
+                panic!("{require}=1 but no {} server is configured", flavor.name());
             }
-            eprintln!(
-                "SKIPPED: no {} server — set WEFTCHECK_{}_BIN or WEFTCHECK_{}_URL to run this test",
-                flavor.name(),
-                flavor.name().to_uppercase(),
-                flavor.name().to_uppercase()
-            );
+            let upper = flavor.name().to_uppercase();
+            // TiDB has no local mode: only a server URL.
+            let how = if flavor == Flavor::Tidb {
+                format!("WEFTCHECK_{upper}_URL")
+            } else {
+                format!("WEFTCHECK_{upper}_BIN or WEFTCHECK_{upper}_URL")
+            };
+            eprintln!("SKIPPED: no {} server — set {how} to run this test", flavor.name());
             return None;
         };
         server.wait_ready();
