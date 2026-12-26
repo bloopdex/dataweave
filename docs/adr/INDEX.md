@@ -14,3 +14,4 @@
 | [010](010-one-server-process-same-core.md) | One server process on the same core; state in SQLite; sealed credentials | accepted |
 | [011](011-engine-descriptors-and-capabilities.md) | Engine descriptors and declared capabilities | accepted |
 | [012](012-explicit-mapping-for-non-relational-engines.md) | Explicit mappings for document and key-value engines | accepted |
+| [013](013-yugabytedb.md) | YugabyteDB through the PostgreSQL connector, registered when its evidence is complete | accepted |

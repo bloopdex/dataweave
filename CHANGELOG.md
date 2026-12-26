@@ -69,6 +69,11 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - The server stores keyspaces with key-value connections (state database version 2, migrated automatically from
   version 1), and the dashboard's connection form takes them and shows an engine's limitations.
 - A test checks that docs/compatibility.md's matrix matches the tested paths in the code.
+- **YugabyteDB evaluation** (ADR-013, docs/3.0/yugabytedb-evaluation.md): Linux CI runs the PostgreSQL connector,
+  unchanged, against YugabyteDB 2026.1.3.3. Discovery, copy, verification and tamper detection to, from and within
+  YugabyteDB, the advisory lock and snapshot reads all pass. YugabyteDB is not registered in 3.0: registration
+  needs crash/resume, TLS, least-privilege and matrix evidence, and must handle hash-sharded keys and read restarts.
+  Naming it in a spec is still refused with the reason (E010).
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example

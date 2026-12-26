@@ -650,7 +650,7 @@ pub static CANDIDATES: &[Candidate] = &[
         "YugabyteDB",
         Relational,
         Planned,
-        "connector in development for 3.0",
+        "evaluated (ADR-013): the PostgreSQL connector works in CI; registration waits for crash, TLS and matrix evidence",
     ),
     c(
         "aurora",
