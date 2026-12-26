@@ -1,0 +1,28 @@
+[package]
+name = "weftcheck-core"
+description = "Canonical model, mapping language, executor and verifier of Weftcheck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+bigdecimal.workspace = true
+blake3.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[features]
+# Named crash points for the crash-injection tests (docs/testing.md). Never enabled in release builds.
+failpoints = []
+
+[lints]
+workspace = true

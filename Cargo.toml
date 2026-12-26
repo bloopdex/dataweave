@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/bloopdex/weftcheck"
+authors = ["Mohammed Rami Benhamida"]
+
+[workspace.dependencies]
+weftcheck-core = { path = "crates/weftcheck-core" }
+weftcheck-postgres = { path = "crates/weftcheck-postgres" }
+weftcheck-sqlite = { path = "crates/weftcheck-sqlite" }
+weftcheck-testkit = { path = "crates/weftcheck-testkit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+toml = "1"
+bigdecimal = "0.4"
+blake3 = "1"
+getrandom = "0.3"
+postgres = "0.19"
+rusqlite = { version = "0.44", features = ["bundled"] }
+clap = { version = "4", features = ["derive"] }
+proptest = "1"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

@@ -1,0 +1,38 @@
+name: ci
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      WEFTCHECK_REQUIRE_PG: "1"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+      - name: Locate the runner's PostgreSQL binaries (Linux)
+        if: runner.os == 'Linux'
+        run: echo "WEFTCHECK_PG_BIN=$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)")" >> "$GITHUB_ENV"
+      - name: Locate the runner's PostgreSQL binaries (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "WEFTCHECK_PG_BIN=$env:PGBIN" >> $env:GITHUB_ENV
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features
+  supply-chain:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2

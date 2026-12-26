@@ -1,0 +1,702 @@
+//! Specification files (docs/spec-language.md §1–2): strict TOML, located diagnostics, every error reported.
+
+use crate::error::{Diagnostic, Error, Result};
+use crate::model::Engine;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use toml::Spanned;
+
+/// Specs larger than this are refused before parsing (hostile-input bound).
+pub const MAX_SPEC_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located<T> {
+    pub value: T,
+    /// Byte offset of the first character of the value (inside the quotes for strings).
+    pub offset: usize,
+    /// Whether `value` is byte-for-byte the text at `offset` (no escapes), so offsets inside it are exact.
+    pub verbatim: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsMode {
+    Disable,
+    /// Encrypt without verifying the server certificate.
+    Require,
+    VerifyFull,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PgUrl {
+    pub user: String,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+}
+
+impl PgUrl {
+    pub fn is_loopback(&self) -> bool {
+        matches!(self.host.as_str(), "127.0.0.1" | "::1" | "localhost")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Location {
+    Postgres(PgUrl),
+    SqliteFile(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub engine: Engine,
+    pub location: Location,
+    pub password_env: Option<String>,
+    pub schema: String,
+    pub ledger_schema: String,
+    pub tls: TlsMode,
+}
+
+impl Endpoint {
+    /// A description safe to print and store: never contains a password.
+    pub fn describe(&self) -> String {
+        match &self.location {
+            Location::Postgres(u) => format!(
+                "postgres://{}@{}:{}/{} (schema {})",
+                u.user, u.host, u.port, u.database, self.schema
+            ),
+            Location::SqliteFile(p) => format!("sqlite:{}", p.display()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowErrorPolicy {
+    Fail,
+    Reject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOptions {
+    pub batch_size: usize,
+    pub on_row_error: RowErrorPolicy,
+    pub max_rejected_rows: u64,
+    pub allow_nonempty_destination: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetSpec {
+    pub table: Located<String>,
+    pub from: Located<String>,
+    pub source_key: Option<Vec<Located<String>>>,
+    pub filter: Option<Located<String>>,
+    pub ignore: Vec<Located<String>>,
+    pub drop_relationships: Vec<Located<String>>,
+    /// Destination column → expression, in file order of keys (sorted by name for determinism).
+    pub columns: Vec<(String, Located<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invariant {
+    pub name: String,
+    pub source: Option<String>,
+    pub destination: String,
+    pub expect: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    pub version: u32,
+    pub source: Endpoint,
+    pub destination: Endpoint,
+    pub run: RunOptions,
+    pub targets: Vec<TargetSpec>,
+    pub invariants: Vec<Invariant>,
+    /// The file's text, kept for diagnostics and stored in the ledger (it contains no secrets).
+    pub text: String,
+    /// BLAKE3 of the text: the identity of the spec for resume decisions.
+    pub hash: String,
+}
+
+impl Spec {
+    /// 1-based line and column of a byte offset in the spec text.
+    pub fn line_col(&self, offset: usize) -> (usize, usize) {
+        line_col(&self.text, offset)
+    }
+
+    /// Location of a character inside a located string.
+    pub fn locate(&self, l: &Located<String>, inner: usize) -> (usize, usize) {
+        let off = if l.verbatim {
+            l.offset + inner.min(l.value.len())
+        } else {
+            l.offset
+        };
+        self.line_col(off)
+    }
+
+    pub fn target(&self, name: &str) -> Option<&TargetSpec> {
+        self.targets.iter().find(|t| t.table.value == name)
+    }
+}
+
+pub fn line_col(text: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(text.len());
+    let before = &text[..offset];
+    let line = before.matches('\n').count() + 1;
+    let col = before.rsplit('\n').next().map(|l| l.chars().count()).unwrap_or(0) + 1;
+    (line, col)
+}
+
+// ---- raw TOML shape ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpec {
+    version: Spanned<i64>,
+    source: Spanned<RawEndpoint>,
+    destination: Spanned<RawEndpoint>,
+    #[serde(default)]
+    run: Option<Spanned<RawRun>>,
+    #[serde(default)]
+    target: Vec<Spanned<RawTarget>>,
+    #[serde(default)]
+    invariant: Vec<Spanned<RawInvariant>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEndpoint {
+    engine: Spanned<String>,
+    url: Option<Spanned<String>>,
+    path: Option<Spanned<String>>,
+    password_env: Option<Spanned<String>>,
+    schema: Option<Spanned<String>>,
+    ledger_schema: Option<Spanned<String>>,
+    tls: Option<Spanned<String>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawRun {
+    batch_size: Option<Spanned<i64>>,
+    on_row_error: Option<Spanned<String>>,
+    max_rejected_rows: Option<Spanned<i64>>,
+    allow_nonempty_destination: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTarget {
+    table: Spanned<String>,
+    from: Spanned<String>,
+    source_key: Option<Vec<Spanned<String>>>,
+    filter: Option<Spanned<String>>,
+    #[serde(default)]
+    ignore: Vec<Spanned<String>>,
+    #[serde(default)]
+    drop_relationships: Vec<Spanned<String>>,
+    #[serde(default)]
+    columns: BTreeMap<String, Spanned<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawInvariant {
+    name: Spanned<String>,
+    source: Option<String>,
+    destination: String,
+    expect: Option<String>,
+}
+
+struct Ctx<'a> {
+    text: &'a str,
+    diags: Vec<Diagnostic>,
+}
+
+impl Ctx<'_> {
+    fn err(&mut self, code: &'static str, at: usize, msg: impl Into<String>, hint: Option<&str>) {
+        let mut d = Diagnostic::error(code, msg).at(Some(line_col(self.text, at)));
+        if let Some(h) = hint {
+            d = d.hint(h);
+        }
+        self.diags.push(d);
+    }
+
+    fn located(&self, s: &Spanned<String>) -> Located<String> {
+        let span = s.span();
+        let raw = self.text.get(span.clone()).unwrap_or("");
+        // Strings are quoted in TOML: skip the opening quote; verbatim when the inner text equals the value.
+        let (offset, inner) = match raw.chars().next() {
+            Some(q @ ('"' | '\''))
+                if raw.len() >= 2 && raw.ends_with(q) && !raw.starts_with("\"\"\"") && !raw.starts_with("'''") =>
+            {
+                (span.start + 1, &raw[1..raw.len() - 1])
+            }
+            _ => (span.start, raw),
+        };
+        Located {
+            value: s.get_ref().clone(),
+            offset,
+            verbatim: inner == s.get_ref(),
+        }
+    }
+}
+
+/// Reads and parses a spec file. Relative SQLite paths are resolved against the spec's directory.
+pub fn load(path: &Path) -> Result<Spec> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| Error::precondition(format!("cannot read spec {}: {e}", path.display())))?;
+    if meta.len() as usize > MAX_SPEC_BYTES {
+        return Err(Error::precondition(format!(
+            "spec {} is larger than {MAX_SPEC_BYTES} bytes",
+            path.display()
+        )));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::precondition(format!("cannot read spec {}: {e}", path.display())))?;
+    parse(&text, path.parent())
+}
+
+/// Parses spec text. `base` resolves relative SQLite paths.
+pub fn parse(text: &str, base: Option<&Path>) -> Result<Spec> {
+    if text.len() > MAX_SPEC_BYTES {
+        return Err(Error::precondition(format!(
+            "spec is larger than {MAX_SPEC_BYTES} bytes"
+        )));
+    }
+    let raw: RawSpec = match toml::from_str(text) {
+        Ok(r) => r,
+        Err(e) => {
+            let loc = e.span().map(|s| line_col(text, s.start));
+            return Err(Error::spec(vec![
+                Diagnostic::error("E001", e.message().to_string()).at(loc),
+            ]));
+        }
+    };
+    let mut cx = Ctx {
+        text,
+        diags: Vec::new(),
+    };
+
+    if *raw.version.get_ref() != 1 {
+        cx.err(
+            "E002",
+            raw.version.span().start,
+            format!("unsupported spec version {}", raw.version.get_ref()),
+            Some("this Weftcheck reads version = 1"),
+        );
+    }
+    let source = endpoint(&mut cx, &raw.source, "source", base);
+    let destination = endpoint(&mut cx, &raw.destination, "destination", base);
+    if let Some(s) = &source
+        && s.engine != Engine::Postgres
+    {
+        cx.err(
+            "E003",
+            raw.source.span().start,
+            "v1 reads only from postgres sources",
+            None,
+        );
+    }
+
+    let rr = raw.run.as_ref().map(|r| r.get_ref());
+    let mut run = RunOptions {
+        batch_size: 5000,
+        on_row_error: RowErrorPolicy::Fail,
+        max_rejected_rows: 100,
+        allow_nonempty_destination: false,
+    };
+    if let Some(r) = rr {
+        if let Some(b) = &r.batch_size {
+            if (1..=100_000).contains(b.get_ref()) {
+                run.batch_size = *b.get_ref() as usize;
+            } else {
+                cx.err("E004", b.span().start, "batch_size must be between 1 and 100000", None);
+            }
+        }
+        if let Some(p) = &r.on_row_error {
+            match p.get_ref().as_str() {
+                "fail" => run.on_row_error = RowErrorPolicy::Fail,
+                "reject" => run.on_row_error = RowErrorPolicy::Reject,
+                other => cx.err(
+                    "E005",
+                    p.span().start,
+                    format!("on_row_error must be \"fail\" or \"reject\", not {other:?}"),
+                    None,
+                ),
+            }
+        }
+        if let Some(m) = &r.max_rejected_rows {
+            if *m.get_ref() >= 0 {
+                run.max_rejected_rows = *m.get_ref() as u64;
+            } else {
+                cx.err("E004", m.span().start, "max_rejected_rows must not be negative", None);
+            }
+        }
+        if let Some(a) = r.allow_nonempty_destination {
+            run.allow_nonempty_destination = a;
+        }
+    }
+
+    let mut targets = Vec::new();
+    for t in &raw.target {
+        let rt = t.get_ref();
+        let columns: Vec<(String, Located<String>)> =
+            rt.columns.iter().map(|(k, v)| (k.clone(), cx.located(v))).collect();
+        if columns.is_empty() {
+            cx.err(
+                "E006",
+                t.span().start,
+                format!("target {:?} maps no columns", rt.table.get_ref()),
+                Some("add a [target.columns] table"),
+            );
+        }
+        targets.push(TargetSpec {
+            table: cx.located(&rt.table),
+            from: cx.located(&rt.from),
+            source_key: rt
+                .source_key
+                .as_ref()
+                .map(|v| v.iter().map(|s| cx.located(s)).collect()),
+            filter: rt.filter.as_ref().map(|f| cx.located(f)),
+            ignore: rt.ignore.iter().map(|s| cx.located(s)).collect(),
+            drop_relationships: rt.drop_relationships.iter().map(|s| cx.located(s)).collect(),
+            columns,
+        });
+    }
+    if targets.is_empty() {
+        cx.err("E006", 0, "the spec has no [[target]]", None);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for t in &targets {
+        if !seen.insert(t.table.value.clone()) {
+            cx.err(
+                "E007",
+                t.table.offset,
+                format!("destination table {:?} is targeted twice", t.table.value),
+                Some("one [[target]] per destination table"),
+            );
+        }
+    }
+
+    let invariants = raw
+        .invariant
+        .iter()
+        .map(|i| {
+            let r = i.get_ref();
+            if r.source.is_none() && r.expect.is_none() {
+                cx.err(
+                    "E008",
+                    i.span().start,
+                    format!("invariant {:?} needs `source` or `expect`", r.name.get_ref()),
+                    None,
+                );
+            }
+            Invariant {
+                name: r.name.get_ref().clone(),
+                source: r.source.clone(),
+                destination: r.destination.clone(),
+                expect: r.expect.clone(),
+            }
+        })
+        .collect();
+
+    if !cx.diags.is_empty() {
+        return Err(Error::spec(cx.diags));
+    }
+    Ok(Spec {
+        version: 1,
+        source: source.expect("checked"),
+        destination: destination.expect("checked"),
+        run,
+        targets,
+        invariants,
+        text: text.to_string(),
+        hash: blake3::hash(text.as_bytes()).to_hex().to_string(),
+    })
+}
+
+fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Path>) -> Option<Endpoint> {
+    let r = e.get_ref();
+    let engine = match r.engine.get_ref().as_str() {
+        "postgres" => Engine::Postgres,
+        "sqlite" => Engine::Sqlite,
+        other => {
+            cx.err(
+                "E010",
+                r.engine.span().start,
+                format!("unknown engine {other:?}"),
+                Some("postgres or sqlite"),
+            );
+            return None;
+        }
+    };
+    let schema = r
+        .schema
+        .as_ref()
+        .map(|s| s.get_ref().clone())
+        .unwrap_or_else(|| "public".into());
+    let ledger_schema = r
+        .ledger_schema
+        .as_ref()
+        .map(|s| s.get_ref().clone())
+        .unwrap_or_else(|| "weftcheck".into());
+    if let Some(p) = &r.password_env {
+        let ok = !p.get_ref().is_empty() && p.get_ref().bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !ok {
+            cx.err(
+                "E011",
+                p.span().start,
+                "password_env must be an environment variable name",
+                None,
+            );
+        }
+    }
+    let location = match engine {
+        Engine::Postgres => {
+            if let Some(p) = &r.path {
+                cx.err(
+                    "E012",
+                    p.span().start,
+                    format!("{side}: `path` is for sqlite; postgres uses `url`"),
+                    None,
+                );
+            }
+            let Some(u) = &r.url else {
+                cx.err("E012", e.span().start, format!("{side}: postgres needs `url`"), None);
+                return None;
+            };
+            match parse_pg_url(u.get_ref()) {
+                Ok(url) => Location::Postgres(url),
+                Err(msg) => {
+                    let hint = msg
+                        .contains("password")
+                        .then_some("put the password in an environment variable and name it with password_env");
+                    cx.err("E013", u.span().start, format!("{side}: {msg}"), hint);
+                    return None;
+                }
+            }
+        }
+        Engine::Sqlite => {
+            if r.url.is_some()
+                || r.tls.is_some()
+                || r.schema.is_some()
+                || r.ledger_schema.is_some()
+                || r.password_env.is_some()
+            {
+                cx.err(
+                    "E012",
+                    e.span().start,
+                    format!("{side}: sqlite takes only `engine` and `path`"),
+                    None,
+                );
+            }
+            let Some(p) = &r.path else {
+                cx.err("E012", e.span().start, format!("{side}: sqlite needs `path`"), None);
+                return None;
+            };
+            let pb = PathBuf::from(p.get_ref());
+            Location::SqliteFile(if pb.is_relative() {
+                base.map(|b| b.join(&pb)).unwrap_or(pb)
+            } else {
+                pb
+            })
+        }
+    };
+    let tls = match (&r.tls, &location) {
+        (Some(t), _) => match t.get_ref().as_str() {
+            "disable" => TlsMode::Disable,
+            "require" => TlsMode::Require,
+            "verify-full" => TlsMode::VerifyFull,
+            other => {
+                cx.err(
+                    "E014",
+                    t.span().start,
+                    format!("tls must be disable, require or verify-full, not {other:?}"),
+                    None,
+                );
+                TlsMode::VerifyFull
+            }
+        },
+        (None, Location::Postgres(u)) if u.is_loopback() => TlsMode::Disable,
+        (None, Location::Postgres(_)) => TlsMode::VerifyFull,
+        (None, Location::SqliteFile(_)) => TlsMode::Disable,
+    };
+    Some(Endpoint {
+        engine,
+        location,
+        password_env: r.password_env.as_ref().map(|p| p.get_ref().clone()),
+        schema,
+        ledger_schema,
+        tls,
+    })
+}
+
+/// `postgres://user@host[:port]/database`. Passwords and query parameters are refused.
+pub fn parse_pg_url(s: &str) -> std::result::Result<PgUrl, String> {
+    let rest = s
+        .strip_prefix("postgres://")
+        .or_else(|| s.strip_prefix("postgresql://"))
+        .ok_or_else(|| "url must start with postgres://".to_string())?;
+    if rest.contains('?') || rest.contains('#') {
+        return Err("url query parameters are not supported; use the spec keys (tls, schema)".into());
+    }
+    let (auth, hostpath) = rest
+        .rsplit_once('@')
+        .ok_or_else(|| "url must name a user: postgres://user@host/db".to_string())?;
+    if auth.contains(':') {
+        return Err("url contains a password".into());
+    }
+    if auth.is_empty() {
+        return Err("url must name a user".into());
+    }
+    let (hostport, db) = hostpath
+        .split_once('/')
+        .ok_or_else(|| "url must name a database: postgres://user@host/db".to_string())?;
+    if db.is_empty() || db.contains('/') {
+        return Err("url must name exactly one database".into());
+    }
+    let (host, port) = if let Some(h) = hostport.strip_prefix('[') {
+        let (h, rest) = h.split_once(']').ok_or("unterminated IPv6 host")?;
+        (h.to_string(), rest.strip_prefix(':'))
+    } else {
+        match hostport.split_once(':') {
+            Some((h, p)) => (h.to_string(), Some(p)),
+            None => (hostport.to_string(), None),
+        }
+    };
+    if host.is_empty() {
+        return Err("url must name a host".into());
+    }
+    let port = match port {
+        Some(p) => p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?,
+        None => 5432,
+    };
+    Ok(PgUrl {
+        user: auth.to_string(),
+        host,
+        port,
+        database: db.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL: &str = r#"
+version = 1
+[source]
+engine = "postgres"
+url = "postgres://reader@127.0.0.1:5432/shop"
+[destination]
+engine = "postgres"
+url = "postgres://writer@db.example.com/shop_v2"
+password_env = "WEFT_DEST_PASSWORD"
+[[target]]
+table = "customers"
+from = "users"
+filter = "deleted_at is null"
+[target.columns]
+id = "id"
+email = "lower(email)"
+"#;
+
+    #[test]
+    fn minimal_spec_parses_with_defaults() {
+        let s = parse(MINIMAL, None).unwrap();
+        assert_eq!(s.run.batch_size, 5000);
+        assert_eq!(s.source.tls, TlsMode::Disable, "loopback defaults to disable");
+        assert_eq!(s.destination.tls, TlsMode::VerifyFull, "remote defaults to verify-full");
+        assert_eq!(s.source.schema, "public");
+        let t = &s.targets[0];
+        assert_eq!(t.columns.len(), 2);
+        let (_, email) = t.columns.iter().find(|(k, _)| k == "email").unwrap();
+        assert_eq!(s.locate(email, 0), (16, 10));
+        assert_eq!(s.locate(email, 6), (16, 16));
+        assert_eq!(
+            s.destination.describe(),
+            "postgres://writer@db.example.com:5432/shop_v2 (schema public)"
+        );
+    }
+
+    #[test]
+    fn passwords_in_urls_are_refused_and_never_echoed() {
+        let text = MINIMAL.replace("reader@", "reader:hunter2@");
+        let e = parse(&text, None).unwrap_err();
+        let d = &e.diagnostics[0];
+        assert_eq!(d.code, "E013");
+        assert!(d.message.contains("password"));
+        assert!(!format!("{d}").contains("hunter2"));
+        assert!(d.hint.as_deref().unwrap().contains("password_env"));
+    }
+
+    #[test]
+    fn every_error_is_reported_with_its_location() {
+        let text = MINIMAL.replace("version = 1", "version = 2").replace(
+            "engine = \"postgres\"\nurl = \"postgres://writer",
+            "engine = \"oracle\"\nurl = \"postgres://writer",
+        );
+        let e = parse(&text, None).unwrap_err();
+        let codes: Vec<_> = e.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["E002", "E010"]);
+        assert!(e.diagnostics.iter().all(|d| d.location.is_some()));
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        let text = MINIMAL.replace("filter =", "fliter =");
+        let e = parse(&text, None).unwrap_err();
+        assert_eq!(e.diagnostics[0].code, "E001");
+        assert!(
+            e.diagnostics[0].message.contains("fliter"),
+            "{}",
+            e.diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn url_forms() {
+        assert_eq!(
+            parse_pg_url("postgresql://u@h/d").unwrap(),
+            PgUrl {
+                user: "u".into(),
+                host: "h".into(),
+                port: 5432,
+                database: "d".into()
+            }
+        );
+        assert_eq!(parse_pg_url("postgres://u@[::1]:6000/d").unwrap().host, "::1");
+        for bad in [
+            "mysql://u@h/d",
+            "postgres://h/d",
+            "postgres://u@h",
+            "postgres://u@h/d?sslmode=require",
+            "postgres://u@h:x/d",
+            "postgres://u@/d",
+        ] {
+            assert!(parse_pg_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sqlite_paths_resolve_relative_to_the_spec() {
+        let text = MINIMAL.replace(
+            "engine = \"postgres\"\nurl = \"postgres://writer@db.example.com/shop_v2\"\npassword_env = \"WEFT_DEST_PASSWORD\"",
+            "engine = \"sqlite\"\npath = \"out/shop.db\"",
+        );
+        let s = parse(&text, Some(Path::new("/specs"))).unwrap();
+        assert_eq!(
+            s.destination.location,
+            Location::SqliteFile(Path::new("/specs").join("out/shop.db"))
+        );
+    }
+
+    #[test]
+    fn hash_identifies_the_text() {
+        let a = parse(MINIMAL, None).unwrap();
+        let b = parse(&MINIMAL.replace("lower(email)", "upper(email)"), None).unwrap();
+        assert_ne!(a.hash, b.hash);
+        assert_eq!(a.hash, parse(MINIMAL, None).unwrap().hash);
+    }
+}

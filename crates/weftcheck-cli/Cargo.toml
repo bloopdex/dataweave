@@ -1,0 +1,31 @@
+[package]
+name = "weftcheck-cli"
+description = "Verifiable data migrations: the Weftcheck command-line tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "weftcheck"
+path = "src/main.rs"
+
+[dependencies]
+weftcheck-core.workspace = true
+weftcheck-postgres.workspace = true
+weftcheck-sqlite.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+weftcheck-testkit.workspace = true
+tempfile.workspace = true
+
+[features]
+failpoints = ["weftcheck-core/failpoints"]
+
+[lints]
+workspace = true
