@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-cli"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "clap",
  "rusqlite",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-connectors"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "mysql",
  "postgres",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "bigdecimal",
  "blake3",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-mysql"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "blake3",
  "mysql",
@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-postgres"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "postgres",
  "rcgen",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-server"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "argon2",
  "axum",
@@ -2775,7 +2775,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-sqlite"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-testkit"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "mysql",
  "postgres",
