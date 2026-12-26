@@ -3,6 +3,7 @@
 
 pub mod error;
 pub mod events;
+pub mod expr;
 pub mod model;
 
 pub use error::{Diagnostic, Error, ErrorKind, Result, Severity};
