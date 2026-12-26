@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Database, KeyRound, Loader2, Pencil, Plug, Plus, Trash2, XCircle } from "lucide-react";
 import { ApiError, del, get, post, put, type Connection, type Engine } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { engineInfo, isFile, urlExample, useConnectors } from "../lib/connectors";
+import { engineInfo, isFile, isKeyValue, parseKeyspaces, urlExample, useConnectors } from "../lib/connectors";
 import { Card, ConfirmDialog, Empty, EngineLabel, ErrorNote, Field, Loading, Modal, PageHeader, Time } from "../components/ui";
 
 
@@ -16,11 +16,13 @@ interface Form {
   schema: string;
   ledger_schema: string;
   tls: "" | "disable" | "require" | "verify-full";
+  /** One `name = prefix` per line (key-value engines). */
+  keyspaces: string;
   password: string;
   clear_password: boolean;
 }
 
-const blank: Form = { name: "", engine: "postgres", url: "", path: "", schema: "", ledger_schema: "", tls: "", password: "", clear_password: false };
+const blank: Form = { name: "", engine: "postgres", url: "", path: "", schema: "", ledger_schema: "", tls: "", keyspaces: "", password: "", clear_password: false };
 
 function toForm(c: Connection): Form {
   return {
@@ -31,6 +33,9 @@ function toForm(c: Connection): Form {
     schema: c.schema ?? "",
     ledger_schema: c.ledger_schema ?? "",
     tls: c.tls ?? "",
+    keyspaces: Object.entries(c.keyspaces ?? {})
+      .map(([k, v]) => `${k} = ${v}`)
+      .join("\n"),
     password: "",
     clear_password: false,
   };
@@ -48,6 +53,7 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
   const connectors = useConnectors();
   const info = engineInfo(connectors.data, f.engine);
   const sqlite = isFile(info);
+  const kv = isKeyValue(info);
   const ownLedger = info?.addressing.kind === "server" && info.addressing.ledger === "own_schema";
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const save = useMutation({
@@ -57,9 +63,10 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
         engine: f.engine,
         url: sqlite ? null : f.url.trim() || null,
         path: sqlite ? f.path.trim() || null : null,
-        schema: sqlite ? null : f.schema.trim() || null,
+        schema: sqlite || kv ? null : f.schema.trim() || null,
         ledger_schema: ownLedger ? f.ledger_schema.trim() || null : null,
         tls: sqlite ? null : f.tls || null,
+        keyspaces: kv ? parseKeyspaces(f.keyspaces) : null,
         password: !sqlite && f.password ? f.password : null,
         clear_password: f.clear_password,
       };
@@ -109,6 +116,16 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
               </select>
             )}
           </Field>
+          {info && (info.source === "supported with limitations" || info.destination === "supported with limitations") && (
+            <details className="mt-2 text-sm text-muted">
+              <summary>{info.display} is supported with limitations</summary>
+              <ul className="mt-1 list-disc space-y-1 pl-5">
+                {info.limitations.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
         {sqlite ? (
           <div className="sm:col-span-2">
@@ -147,9 +164,29 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
                 </select>
               )}
             </Field>
-            <Field label="Schema" hint={info?.addressing.kind === "server" ? `Default: ${info.addressing.default_schema}.` : undefined}>
-              {(id, d) => <input id={id} aria-describedby={d} className="input" value={f.schema} onChange={(e) => set("schema", e.target.value)} />}
-            </Field>
+            {kv ? (
+              <div className="sm:col-span-2">
+                <Field label="Keyspaces" hint="One per line: name = key prefix. Each keyspace is a table of key, type, value and expires_at; prefixes must not overlap.">
+                  {(id, d) => (
+                    <textarea
+                      id={id}
+                      aria-describedby={d}
+                      className="input font-mono"
+                      rows={3}
+                      value={f.keyspaces}
+                      onChange={(e) => set("keyspaces", e.target.value)}
+                      placeholder={"sessions = session:\nusers = user:"}
+                      required
+                      spellCheck={false}
+                    />
+                  )}
+                </Field>
+              </div>
+            ) : (
+              <Field label="Schema" hint={info?.addressing.kind === "server" ? `Default: ${info.addressing.default_schema}.` : undefined}>
+                {(id, d) => <input id={id} aria-describedby={d} className="input" value={f.schema} onChange={(e) => set("schema", e.target.value)} />}
+              </Field>
+            )}
             {ownLedger && (
               <Field label="Ledger schema" hint="Destination only. Default: weftcheck.">
                 {(id, d) => <input id={id} aria-describedby={d} className="input" value={f.ledger_schema} onChange={(e) => set("ledger_schema", e.target.value)} />}
@@ -354,7 +391,9 @@ export function ConnectionDetail() {
           <dl className="space-y-2 text-sm">
             {[
               ["Engine", <EngineLabel key="e" engine={c.engine} />],
-              ["Schema", c.schema ?? "default"],
+              c.keyspaces
+                ? ["Keyspaces", <span key="k" className="font-mono">{Object.entries(c.keyspaces).map(([k, v]) => `${k} = ${v}`).join(", ")}</span>]
+                : ["Schema", c.schema ?? "default"],
               ...(ownLedger ? [["Ledger schema", c.ledger_schema ?? "weftcheck"]] : []),
               ["TLS", c.path ? "not applicable" : (c.tls ?? "default")],
               ["Password", c.has_password ? "stored, encrypted" : "none"],

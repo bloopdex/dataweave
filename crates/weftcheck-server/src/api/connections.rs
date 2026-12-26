@@ -31,7 +31,7 @@ impl From<BuildError> for ApiError {
 }
 
 const COLS: &str = "id, name, engine, url, path, schema_name, ledger_schema, tls, secret IS NOT NULL, created_at, updated_at, \
-    (SELECT count(*) FROM migrations m WHERE m.source_id = connections.id OR m.destination_id = connections.id)";
+    (SELECT count(*) FROM migrations m WHERE m.source_id = connections.id OR m.destination_id = connections.id), keyspaces";
 
 fn row_json(r: &rusqlite::Row) -> rusqlite::Result<J> {
     Ok(json!({
@@ -40,6 +40,7 @@ fn row_json(r: &rusqlite::Row) -> rusqlite::Result<J> {
         "schema": r.get::<_, Option<String>>(5)?, "ledger_schema": r.get::<_, Option<String>>(6)?,
         "tls": r.get::<_, Option<String>>(7)?, "has_password": r.get::<_, bool>(8)?,
         "created_at": iso(r.get(9)?), "updated_at": iso(r.get(10)?), "used_by_migrations": r.get::<_, i64>(11)?,
+        "keyspaces": specs::keyspaces(r.get(12)?)?,
     }))
 }
 
@@ -83,6 +84,9 @@ fn clean(mut f: ConnectionFields) -> ConnectionFields {
             *v = None;
         }
     }
+    if f.keyspaces.as_ref().is_some_and(|k| k.is_empty()) {
+        f.keyspaces = None;
+    }
     f
 }
 
@@ -94,8 +98,8 @@ async fn create(State(s): State<Shared>, a: Auth, Body(r): Body<Save>) -> ApiRes
     let tx = db.transaction()?;
     let now = store::now();
     let res = tx.execute(
-        "INSERT INTO connections (name, engine, url, path, schema_name, ledger_schema, tls, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-        params![f.name, f.engine, f.url, f.path, f.schema, f.ledger_schema, f.tls, now],
+        "INSERT INTO connections (name, engine, url, path, schema_name, ledger_schema, tls, keyspaces, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![f.name, f.engine, f.url, f.path, f.schema, f.ledger_schema, f.tls, specs::keyspaces_text(&f.keyspaces), now],
     );
     if let Err(e) = &res
         && unique_violation(e)
@@ -133,8 +137,8 @@ async fn update(State(s): State<Shared>, a: Auth, Path(id): Path<i64>, Body(r): 
     let tx = db.transaction()?;
     get_json(&tx, id)?;
     let res = tx.execute(
-        "UPDATE connections SET name = ?1, engine = ?2, url = ?3, path = ?4, schema_name = ?5, ledger_schema = ?6, tls = ?7, updated_at = ?8 WHERE id = ?9",
-        params![f.name, f.engine, f.url, f.path, f.schema, f.ledger_schema, f.tls, store::now(), id],
+        "UPDATE connections SET name = ?1, engine = ?2, url = ?3, path = ?4, schema_name = ?5, ledger_schema = ?6, tls = ?7, keyspaces = ?8, updated_at = ?9 WHERE id = ?10",
+        params![f.name, f.engine, f.url, f.path, f.schema, f.ledger_schema, f.tls, specs::keyspaces_text(&f.keyspaces), store::now(), id],
     );
     if let Err(e) = &res
         && unique_violation(e)

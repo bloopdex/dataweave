@@ -1,0 +1,25 @@
+[package]
+name = "weftcheck-redis"
+description = "Redis and Valkey adapter for Weftcheck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+weftcheck-core.workspace = true
+redis.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+bigdecimal.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+weftcheck-testkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -10,16 +10,18 @@ Nothing else is listed: an engine pair without an end-to-end test is refused, no
 (ADR-011). Engines that were evaluated but are not implemented are listed with their reason in `weftcheck
 connectors` and docs/3.0/database-research.md.
 
-| from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB | TiDB | SQL Server | MongoDB |
-|---|---|---|---|---|---|---|---|---|
-| **PostgreSQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited |
-| **MySQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited |
-| **MariaDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited |
-| **SQLite** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited |
-| **CockroachDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited |
-| **TiDB** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) |
-| **SQL Server** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) |
-| **MongoDB** | limited | limited | limited | limited | limited | limited (Linux) | limited (Linux) | limited |
+| from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB | TiDB | SQL Server | MongoDB | Redis | Valkey |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **PostgreSQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
+| **MySQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
+| **MariaDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
+| **SQLite** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
+| **CockroachDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
+| **TiDB** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
+| **SQL Server** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
+| **MongoDB** | limited | limited | limited | limited | limited | limited (Linux) | limited (Linux) | limited | — | — |
+| **Redis** | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
+| **Valkey** | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
 
 "Linux" marks the paths whose server runs only in the Linux CI job: TiDB has no Windows build, and SQL Server runs
 as a Linux container. The Windows job and a Windows workstation skip them with a `SKIPPED` notice.
@@ -27,6 +29,11 @@ as a Linux container. The Windows job and a Windows workstation skip them with a
 "limited" marks the paths to and from MongoDB, which are supported with limitations. A document is not a row:
 the mapping goes through the collection's `$jsonSchema` validator and one Json column for every other field (ADR-012,
 docs/connectors/mongodb.md). `weftcheck connectors mongodb postgres` prints each path's notes.
+
+Redis and Valkey paths run only among themselves ("—": refused with E003). A keyspace is a table of key, type,
+value and absolute expiry time, with no relational shape (ADR-012, docs/connectors/redis.md). The four paths are
+"limited": there are no snapshot reads, so writes to the source during a run make verification not established,
+and stream consumer groups are not copied. Neither server has a Windows build, so they run in the Linux CI job only.
 
 Versions tested:
 
@@ -40,6 +47,8 @@ Versions tested:
 | SQL Server | not available (container only) | 2022 CU27 (`mcr.microsoft.com/mssql/server` pinned by digest, Developer edition) |
 | TiDB | not available (no Windows build) | 8.5.8 (`pingcap/tidb` pinned by digest, `auto-tls`) |
 | MongoDB | 8.0.40 (official Windows build, single-node replica set) | 8.0.40 (official Linux build, pinned by SHA-256, single-node replica set; also on windows-2025) |
+| Redis | not available (no Windows build) | 8.12.2 (built from the release tarball with TLS, SHA-256 checked against redis/redis-hashes, standalone) |
+| Valkey | not available (no Windows build) | 9.2.2 (official `noble` build, SHA-256 checked against the published checksum, standalone) |
 
 ## What "tested" means
 
@@ -62,9 +71,11 @@ path in the matrix it:
 6. verifies again; this must **fail** and report exactly that row's `email` as changed.
 
 The test refuses to run if a listed path names any other evidence. On Linux, CI sets `WEFTCHECK_REQUIRE_PG=1`,
-`WEFTCHECK_REQUIRE_MYSQL=1`, `WEFTCHECK_REQUIRE_CRDB=1`, `WEFTCHECK_REQUIRE_TIDB=1`, `WEFTCHECK_REQUIRE_MSSQL=1` and `WEFTCHECK_REQUIRE_MONGODB=1`, so a missing server fails
-the build instead of skipping. On MongoDB, the fixture is two collections with validators, with timestamps and
-dates as strings and NULLs as absent fields.
+`WEFTCHECK_REQUIRE_MYSQL=1`, `WEFTCHECK_REQUIRE_CRDB=1`, `WEFTCHECK_REQUIRE_TIDB=1`, `WEFTCHECK_REQUIRE_MSSQL=1`, `WEFTCHECK_REQUIRE_MONGODB=1`, `WEFTCHECK_REQUIRE_REDIS=1` and
+`WEFTCHECK_REQUIRE_VALKEY=1`, so a missing server fails the build instead of skipping. On MongoDB, the fixture is two collections with validators, with timestamps and
+dates as strings and NULLs as absent fields. On Redis and Valkey, it is two keyspaces (`c:` for customers as hashes, one with an
+expiry time; `o:` for orders as a string, a list with a duplicate and a sorted set), over TLS with `verify-full`; the
+tampered value is a hash field, reported as a changed `value`.
 
 The engine-specific behaviour is tested per connector:
 
@@ -73,6 +84,7 @@ The engine-specific behaviour is tested per connector:
 | MySQL, MariaDB and TiDB | `crates/weftcheck-mysql/tests/mysql.rs`, run against each configured server (TiDB skips the checks that do not apply: read-only session flag, non-InnoDB refusal):<ul><li>every supported type round-trips exactly;</li><li>authentication failures never show the password;</li><li>read-only sources;</li><li>engine mismatch;</li><li>values refused before writing (range, precision);</li><li>non-InnoDB tables refused;</li><li>the destination lock;</li><li>a failed batch commits nothing and the run resumes;</li><li>TLS without plaintext fallback.</li></ul> |
 | SQL Server | `crates/weftcheck-mssql/tests/mssql.rs`:<ul><li>every supported type discovered and round-tripped exactly, including a 100,000-character value, computed and rowversion columns;</li><li>values SQL Server would alter refused per row (UTF-16 length, non-ASCII in a Latin-1 varchar, datetime ticks, binary padding);</li><li>sub-microsecond values stop the run;</li><li>identity values kept with IDENTITY_INSERT switched off afterwards;</li><li>wrong password never shown;</li><li>TLS without plaintext fallback;</li><li>the run lock;</li><li>a failed batch commits nothing and the run resumes;</li><li>snapshot isolation required, with the fix in the error.</li></ul> |
 | MongoDB | `crates/weftcheck-mongodb/tests/mongodb.rs`:<ul><li>every BSON type discovered from the validator and round-tripped exactly, other fields through `document`;</li><li>relational values BSON cannot hold rejected per row;</li><li>standalone servers, unvalidated destinations (E121), mixed `_id` types and invariants (E009) refused;</li><li>wrong password never shown;</li><li>TLS without plaintext fallback;</li><li>a source needs only `read`;</li><li>the lease lock;</li><li>a failed batch leaves nothing and the run resumes;</li><li>reads see one snapshot, and dangling references are found.</li></ul> |
+| Redis and Valkey | `crates/weftcheck-redis/tests/redis.rs`, on each server and across them:<ul><li>every type and its edge cases round-trip byte for byte with their absolute expiry times, Redis → Redis, Valkey → Valkey, Redis → Valkey and Valkey → Redis, checked with the servers' own commands;</li><li>15 kinds of corruption each reported as exactly one missing, unexpected or changed key, with the changed column;</li><li>source keys changed, added, removed or expired after the copy make verification not established;</li><li>20,000 keys paged through SCAN beside out-of-scope keys, and an empty keyspace;</li><li>existing keys never overwritten, a failed batch removes its own keys, the run resumes;</li><li>the run lock;</li><li>wrong or missing password never shown, TLS `require`/`verify-full` without plaintext fallback, engine identification, a read-only ACL user as source and refused as destination;</li><li>oversized values and hash field expiry times refused; consumer groups not copied.</li></ul> |
 | PostgreSQL | `crates/weftcheck-postgres/tests/` (1.0 suite) |
 | SQLite | the source unit tests plus the matrix |
 
@@ -84,7 +96,7 @@ See [docs/2.0/database-research.md](2.0/database-research.md) for why.
 |---|---|
 | DynamoDB | Planned |
 | CSV/JSON files, Parquet | Planned, as sources |
-| Oracle, Couchbase, Redis, Elasticsearch/OpenSearch, Cassandra, JDBC | Unsupported |
+| Oracle, Couchbase, Elasticsearch/OpenSearch, Cassandra, JDBC | Unsupported |
 
 ## Known limits of supported paths
 

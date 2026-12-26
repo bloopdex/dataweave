@@ -13,6 +13,8 @@ pub enum Engine {
     Tidb,
     Mssql,
     Mongodb,
+    Redis,
+    Valkey,
 }
 
 impl fmt::Display for Engine {

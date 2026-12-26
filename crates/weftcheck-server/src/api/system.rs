@@ -200,12 +200,12 @@ async fn backup(State(s): State<Shared>, a: Auth) -> ApiResult<Response> {
         st.query_map([], f)?.collect()
     };
     let connections = q(
-        "SELECT name, engine, url, path, schema_name, ledger_schema, tls, secret IS NOT NULL FROM connections ORDER BY name",
+        "SELECT name, engine, url, path, schema_name, ledger_schema, tls, secret IS NOT NULL, keyspaces FROM connections ORDER BY name",
         |r| {
             Ok(
                 json!({ "name": r.get::<_, String>(0)?, "engine": r.get::<_, String>(1)?, "url": r.get::<_, Option<String>>(2)?, "path": r.get::<_, Option<String>>(3)?,
                    "schema": r.get::<_, Option<String>>(4)?, "ledger_schema": r.get::<_, Option<String>>(5)?, "tls": r.get::<_, Option<String>>(6)?,
-                   "had_password": r.get::<_, bool>(7)? }),
+                   "had_password": r.get::<_, bool>(7)?, "keyspaces": crate::specs::keyspaces(r.get(8)?)? }),
             )
         },
     )?;
