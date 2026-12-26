@@ -247,6 +247,35 @@ fn the_postgresql_connector_against_yugabytedb() {
     })();
     findings.push(("snapshot reads", snapshot));
 
+    // Observation, not a check: the plan of one key-range page, as verification reads one per batch. YSQL shards a
+    // primary key by hash unless it is declared ASC/DESC; a hash key cannot serve a range.
+    let mut c = yb.client("eval_types");
+    for (table, key) in [("paged_hash", "id"), ("paged_range", "id ASC")] {
+        let plan = c
+            .batch_execute(&format!(
+                "CREATE TABLE {table} (id int, v text, PRIMARY KEY ({key})); \
+                 INSERT INTO {table} SELECT g, 'v' FROM generate_series(1, 1000) g; ANALYZE {table}"
+            ))
+            .and_then(|()| {
+                c.query(
+                    &format!(
+                        "EXPLAIN SELECT s.v FROM {table} AS s WHERE (s.id) > (10) AND (s.id) <= (20) ORDER BY s.id"
+                    ),
+                    &[],
+                )
+            })
+            .map(|rows| {
+                rows.iter()
+                    .map(|r| r.get::<_, String>(0).trim().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            });
+        eprintln!(
+            "observation: range page on PRIMARY KEY ({key}): {}",
+            plan.unwrap_or_else(|e| format!("{e:?}"))
+        );
+    }
+
     // PostgreSQL ↔ YugabyteDB, when a PostgreSQL server is configured.
     if let Some(pg) = PgCluster::start() {
         pg.create_database("eval_src");
