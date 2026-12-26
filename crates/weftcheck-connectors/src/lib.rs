@@ -16,6 +16,7 @@ pub fn open_source(ep: &Endpoint) -> Result<BoxSource> {
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteSource::open(ep)?),
         Engine::Mssql => Box::new(weftcheck_mssql::MssqlSource::connect(ep)?),
         Engine::Mongodb => Box::new(weftcheck_mongodb::MongoSource::connect(ep)?),
+        Engine::Redis | Engine::Valkey => Box::new(weftcheck_redis::RedisSource::connect(ep)?),
     })
 }
 
@@ -26,6 +27,7 @@ pub fn open_destination(ep: &Endpoint) -> Result<BoxDestination> {
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteDestination::open(ep)?),
         Engine::Mssql => Box::new(weftcheck_mssql::MssqlDestination::connect(ep)?),
         Engine::Mongodb => Box::new(weftcheck_mongodb::MongoDestination::connect(ep)?),
+        Engine::Redis | Engine::Valkey => Box::new(weftcheck_redis::RedisDestination::connect(ep)?),
     })
 }
 

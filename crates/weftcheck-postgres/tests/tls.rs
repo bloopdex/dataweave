@@ -19,6 +19,7 @@ fn endpoint(pg: &PgCluster, tls: TlsMode, ca_file: Option<&Path>) -> Endpoint {
         password: None,
         tls,
         ca_file: ca_file.map(Path::to_path_buf),
+        keyspaces: Default::default(),
     }
 }
 

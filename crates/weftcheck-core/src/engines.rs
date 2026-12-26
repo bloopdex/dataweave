@@ -92,6 +92,8 @@ pub enum Snapshot {
     Consistent,
     /// Consistent for a bounded time only (the engine discards old versions); the note says how long.
     Bounded(&'static str),
+    /// No snapshot: each read sees the data as it is then; the note says what verification can and cannot tell.
+    None(&'static str),
 }
 
 /// What a connector can do. Every flag is backed by the connector's tests; the planner and the UI use them
@@ -175,7 +177,7 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 8] = [
+    pub const ALL: [Engine; 10] = [
         Engine::Postgres,
         Engine::Mysql,
         Engine::Mariadb,
@@ -184,6 +186,8 @@ impl Engine {
         Engine::Tidb,
         Engine::Mssql,
         Engine::Mongodb,
+        Engine::Redis,
+        Engine::Valkey,
     ];
 
     pub fn descriptor(self) -> &'static Descriptor {
@@ -205,6 +209,11 @@ impl Engine {
     /// Engines spoken to with the PostgreSQL protocol and catalog (one adapter crate).
     pub fn is_postgres_family(self) -> bool {
         matches!(self, Engine::Postgres | Engine::Cockroach)
+    }
+
+    /// Redis and Valkey share the protocol, the data types and one adapter crate.
+    pub fn is_redis_family(self) -> bool {
+        matches!(self, Engine::Redis | Engine::Valkey)
     }
 }
 
@@ -521,7 +530,89 @@ pub static DESCRIPTORS: &[Descriptor] = &[
             "mongodb+srv:// and URL options are not supported; the user authenticates against the URL's database",
         ],
     },
+    key_value(
+        Engine::Redis,
+        "redis",
+        "Redis",
+        &["redis://"],
+        "8.12 (Open Source, built from the release tarball, standalone)",
+    ),
+    key_value(
+        Engine::Valkey,
+        "valkey",
+        "Valkey",
+        &["valkey://", "redis://"],
+        "9.2 (official Linux build, standalone)",
+    ),
 ];
+
+/// Redis and Valkey: one adapter (weftcheck-redis), the same mapping and limits; each server is identified on
+/// connect and refused under the other engine's name.
+const fn key_value(
+    engine: Engine,
+    name: &'static str,
+    display: &'static str,
+    schemes: &'static [&'static str],
+    tested_versions: &'static str,
+) -> Descriptor {
+    Descriptor {
+        engine,
+        name,
+        display,
+        family: Family::KeyValue,
+        connector: "weftcheck-redis",
+        tested_versions,
+        source: Support::Limited,
+        destination: Support::Limited,
+        addressing: Addressing::Server {
+            schemes,
+            default_port: 6379,
+            schema_is_database: true,
+            default_schema: "0",
+            ledger: Ledger::DestinationSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            catalog_discovery: false,
+            foreign_keys: false,
+            transactional_batches: true,
+            snapshot: Snapshot::None(
+                "keys are listed with SCAN when a run or a verification starts and each key is read once; a key \
+                 changed, added or removed meanwhile is reported as source drift (not established), never hidden",
+            ),
+            invariant_queries: false,
+            resume: true,
+            exclusive_lock: true,
+            tls: true,
+        },
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: Some(redis_range),
+        },
+        source_privileges: "an ACL user with +@read +info +select on the keyspaces' key patterns (~prefix*); \
+                            docs/connectors/redis.md",
+        destination_privileges: "an ACL user with +@read +info +select +eval and the write commands the batch script \
+                                 runs, on the keyspaces' key patterns and ~weftcheck:*; docs/connectors/redis.md",
+        mapping: Some(
+            "a keyspace (a key prefix declared in the endpoint's `keyspaces`) is a table with the columns key (the \
+             bytes after the prefix), type (string, hash, list, set, zset, stream), value (Json: the whole value, \
+             binary-safe) and expires_at (the absolute expiry time, NULL for a persistent key). ADR-012.",
+        ),
+        limitations: &[
+            "no snapshot: verification reports keys changed, added or removed after the copy as drift",
+            "keys are listed and sorted in memory: at most 5,000,000 keys per keyspace",
+            "a value of more than 100,000 elements, or a string of more than 64 MiB, stops the run",
+            "stream consumer groups and their pending entries are not copied; entries, the last ID, the \
+             entries-added count and the max deleted ID are",
+            "hash fields with their own expiry times stop the run",
+            "other types (modules, vector sets) stop the run",
+            "standalone servers only: Redis Cluster and Sentinel are not supported",
+            "paths only between Redis and Valkey: a keyspace has no relational shape",
+            "[[invariant]] queries cannot run on Redis or Valkey (E009)",
+        ],
+    }
+}
 
 /// An evaluated engine that is not implemented (docs/3.0/database-research.md).
 #[derive(Debug, Clone, Copy)]
@@ -558,14 +649,6 @@ pub static CANDIDATES: &[Candidate] = &[
         "yugabytedb",
         "YugabyteDB",
         Relational,
-        Planned,
-        "connector in development for 3.0",
-    ),
-    c("redis", "Redis", KeyValue, Planned, "connector in development for 3.0"),
-    c(
-        "valkey",
-        "Valkey",
-        KeyValue,
         Planned,
         "connector in development for 3.0",
     ),
@@ -817,6 +900,20 @@ pub fn mssql_range(c: &Column, v: &Value) -> Option<&'static str> {
 /// What BSON cannot hold, by the column's BSON type (its `native`). JSON numbers must read back as the same number:
 /// an integer fits 64 bits, any other number is a double that prints back the same (ADR-012). Extended JSON
 /// wrappers (objects with `$` keys) are checked by the connector when it converts them.
+/// Redis and Valkey: an expiry is a finite time after 1970 (PEXPIREAT takes milliseconds since the epoch). The value's
+/// shape is checked against its type by the adapter, which sees both columns.
+pub fn redis_range(c: &Column, v: &Value) -> Option<&'static str> {
+    match (c.native.as_str(), v) {
+        ("expires_at", Value::TimestampTz(Bounded::Finite(us))) if *us < 0 => {
+            Some("Redis expiry times are after 1970-01-01")
+        }
+        ("expires_at", Value::TimestampTz(_)) if !matches!(v, Value::TimestampTz(Bounded::Finite(_))) => {
+            Some("Redis expiry times are finite")
+        }
+        _ => None,
+    }
+}
+
 pub fn mongodb_range(c: &Column, v: &Value) -> Option<&'static str> {
     match (c.native.as_str(), v) {
         ("objectId", Value::Text(s))

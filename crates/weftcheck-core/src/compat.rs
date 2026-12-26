@@ -56,10 +56,17 @@ const MONGO_BOTH: &[&str] = &[
     "the order of fields inside nested objects is not preserved",
 ];
 
+/// Between Redis and Valkey (ADR-012): what a key keeps and what it does not.
+const KEY_VALUE: &[&str] = &[
+    "every key keeps its type, its value (binary-safe) and its absolute expiry time; persistent keys stay persistent",
+    "no snapshot: keys changed, added or removed after the copy make verification not established",
+    "stream consumer groups and pending entries are not copied",
+];
+
 /// Where the evidence for every path lives.
 const MATRIX_TEST: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
-use Engine::{Cockroach, Mariadb, Mongodb, Mssql, Mysql, Postgres, Sqlite, Tidb};
+use Engine::{Cockroach, Mariadb, Mongodb, Mssql, Mysql, Postgres, Redis, Sqlite, Tidb, Valkey};
 
 pub const MATRIX: &[Path] = &[
     p(Postgres, Postgres, MATRIX_TEST),
@@ -126,6 +133,10 @@ pub const MATRIX: &[Path] = &[
     limited(Cockroach, Mongodb, MONGO_IN),
     limited(Tidb, Mongodb, MONGO_IN),
     limited(Mssql, Mongodb, MONGO_IN),
+    limited(Redis, Redis, KEY_VALUE),
+    limited(Valkey, Valkey, KEY_VALUE),
+    limited(Redis, Valkey, KEY_VALUE),
+    limited(Valkey, Redis, KEY_VALUE),
 ];
 
 /// Engines that can be read from, and written to, by some path.
@@ -218,7 +229,7 @@ pub fn document() -> serde_json::Value {
                     "catalog_discovery": c.catalog_discovery,
                     "foreign_keys": c.foreign_keys,
                     "transactional_batches": c.transactional_batches,
-                    "snapshot": match c.snapshot { Snapshot::Consistent => "consistent".to_string(), Snapshot::Bounded(n) => format!("bounded: {n}") },
+                    "snapshot": match c.snapshot { Snapshot::Consistent => "consistent".to_string(), Snapshot::Bounded(n) => format!("bounded: {n}"), Snapshot::None(n) => format!("none: {n}") },
                     "invariant_queries": c.invariant_queries,
                     "resume": c.resume,
                     "exclusive_lock": c.exclusive_lock,
@@ -273,6 +284,11 @@ mod tests {
             );
         }
         assert!(check(Postgres, Postgres).is_ok());
+        // A keyspace has no relational shape: those pairs are refused, naming what the source can reach.
+        let e = check(Postgres, Redis).unwrap_err();
+        assert!(e.contains("no tested workflow") && !e.contains("redis"), "{e}");
+        let e = check(Redis, Postgres).unwrap_err();
+        assert!(e.contains("redis, valkey") || e.contains("valkey, redis"), "{e}");
         for p in MATRIX {
             assert!(p.status.runnable(), "{p:?}: only tested statuses are listed");
             assert!(
@@ -284,6 +300,10 @@ mod tests {
                 s.source.runnable() && d.destination.runnable(),
                 "{p:?}: both roles must be available"
             );
+            // A path cannot promise more than either engine's role.
+            if s.source == Support::Limited || d.destination == Support::Limited {
+                assert_eq!(p.status, Support::Limited, "{p:?}: an engine role is limited");
+            }
         }
     }
 }

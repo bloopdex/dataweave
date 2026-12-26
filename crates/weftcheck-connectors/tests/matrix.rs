@@ -15,6 +15,7 @@ use weftcheck_testkit::cockroach::CrdbServer;
 use weftcheck_testkit::mongodb::MongoServer;
 use weftcheck_testkit::mssql::MsServer;
 use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
+use weftcheck_testkit::redis::{self as kv, KvServer};
 
 const EVIDENCE: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
@@ -26,6 +27,8 @@ struct Servers {
     crdb: Option<CrdbServer>,
     mssql: Option<MsServer>,
     mongo: Option<MongoServer>,
+    redis: Option<KvServer>,
+    valkey: Option<KvServer>,
     dir: tempfile::TempDir,
     seq: std::cell::Cell<u32>,
 }
@@ -86,6 +89,7 @@ fn ddl(e: Engine) -> String {
             "",
         ),
         Engine::Mongodb => unreachable!("MongoDB collections come from MONGO_COLLECTIONS"),
+        Engine::Redis | Engine::Valkey => unreachable!("key-value fixtures come from KV_FIXTURE"),
     };
     format!(
         "CREATE TABLE customers (id {int} PRIMARY KEY, email {text100} NOT NULL, name {text100}, \
@@ -137,6 +141,45 @@ const MONGO_DOCUMENTS: &str = r#"[
     {"_id": {"$numberLong": "12"}, "customer_id": 3, "amount": {"$numberDecimal": "100.00"}, "placed_on": "1000-01-01", "status": "new"}]}
 ]"#;
 
+/// The fixture in a key-value store: customers as hashes (one with an expiry time), orders as three other types.
+fn kv_fixture(c: &mut redis::Connection) {
+    redis::pipe()
+        .cmd("HSET")
+        .arg("c:1")
+        .arg("email")
+        .arg("ann@example.com")
+        .arg("name")
+        .arg("Ann")
+        .cmd("HSET")
+        .arg("c:2")
+        .arg("email")
+        .arg("zoë@exämple.com")
+        .arg("note")
+        .arg("tab\there\nnewline")
+        .cmd("HSET")
+        .arg("c:3")
+        .arg("email")
+        .arg("c@example.com")
+        .arg("payload")
+        .arg(&[0xffu8, 0][..])
+        .cmd("PEXPIREAT")
+        .arg("c:3")
+        .arg(4_102_444_800_000i64)
+        .cmd("SET")
+        .arg("o:10")
+        .arg("paid")
+        .cmd("RPUSH")
+        .arg("o:11")
+        .arg("new")
+        .arg("new")
+        .cmd("ZADD")
+        .arg("o:12")
+        .arg("12.5")
+        .arg("amount")
+        .query::<()>(c)
+        .unwrap();
+}
+
 fn data(e: Engine) -> String {
     let b = |v: bool| match e {
         Engine::Postgres | Engine::Cockroach => v.to_string(),
@@ -182,6 +225,8 @@ impl Servers {
             crdb: CrdbServer::start(),
             mssql: MsServer::start(),
             mongo: MongoServer::start(),
+            redis: KvServer::start(kv::Flavor::Redis),
+            valkey: KvServer::start(kv::Flavor::Valkey),
             dir: tempfile::tempdir().unwrap(),
             seq: Default::default(),
         }
@@ -196,6 +241,14 @@ impl Servers {
         }
     }
 
+    fn kv(&self, e: Engine) -> Option<&KvServer> {
+        match e {
+            Engine::Redis => self.redis.as_ref(),
+            Engine::Valkey => self.valkey.as_ref(),
+            _ => None,
+        }
+    }
+
     fn available(&self, e: Engine) -> bool {
         match e {
             Engine::Postgres => self.pg.is_some(),
@@ -203,6 +256,7 @@ impl Servers {
             Engine::Cockroach => self.crdb.is_some(),
             Engine::Mssql => self.mssql.is_some(),
             Engine::Mongodb => self.mongo.is_some(),
+            Engine::Redis | Engine::Valkey => self.kv(e).is_some(),
             _ => self.my(e).is_some(),
         }
     }
@@ -225,6 +279,22 @@ impl Servers {
                     m.ca_file().display()
                 ),
                 name,
+            };
+        }
+        if let Some(s) = self.kv(e) {
+            let db = s.create_database();
+            if rows {
+                kv_fixture(&mut s.conn(db));
+            }
+            return Db {
+                engine: e,
+                toml: format!(
+                    "engine = \"{e}\"\nurl = \"{}\"\ntls = \"verify-full\"\nca_file = '{}'\n\
+                     keyspaces = {{ customers = \"c:\", orders = \"o:\" }}\n",
+                    s.tls_url(kv::TEST_USER, db),
+                    s.ca_file().display()
+                ),
+                name: db.to_string(),
             };
         }
         let sql = if rows { ddl(e) + &data(e) } else { ddl(e) };
@@ -278,7 +348,7 @@ impl Servers {
                     name,
                 }
             }
-            Engine::Mongodb => unreachable!("handled above"),
+            Engine::Mongodb | Engine::Redis | Engine::Valkey => unreachable!("handled above"),
             Engine::Sqlite => {
                 let path = self.dir.path().join(format!("m{}.db", self.seq.get()));
                 rusqlite::Connection::open(&path).unwrap().execute_batch(&sql).unwrap();
@@ -305,6 +375,14 @@ impl Servers {
                     r#"[{"update": "customers", "updates": [{"q": {"_id": 2}, "u": {"$set": {"email": "tampered@example.com"}}}]}]"#,
                 );
             }
+            Engine::Redis | Engine::Valkey => {
+                let _: i64 = redis::cmd("HSET")
+                    .arg("c:2")
+                    .arg("email")
+                    .arg("tampered@example.com")
+                    .query(&mut self.kv(db.engine).unwrap().conn(db.name.parse().unwrap()))
+                    .unwrap();
+            }
             Engine::Sqlite => {
                 rusqlite::Connection::open(&db.name)
                     .unwrap()
@@ -318,6 +396,22 @@ impl Servers {
 /// The mapping for a pair: SQLite keeps decimals, timestamps and dates as canonical text, and booleans as integers;
 /// MongoDB keeps timestamps and dates as text and names its key `_id`.
 fn spec_text(src: &Db, dst: &Db) -> String {
+    if src.engine.is_redis_family() {
+        // Keyspaces have one fixed shape; key-value engines exchange data only with each other.
+        let target = |t: &str| {
+            format!(
+                "[[target]]\ntable = \"{t}\"\nfrom = \"{t}\"\n[target.columns]\nkey = \"key\"\ntype = \"type\"\n\
+                 value = \"value\"\nexpires_at = \"expires_at\"\n"
+            )
+        };
+        return format!(
+            "version = 1\n[source]\n{}\n[destination]\n{}\n[run]\nbatch_size = 2\n\n{}\n{}",
+            src.toml,
+            dst.toml,
+            target("customers"),
+            target("orders")
+        );
+    }
     let textual = |e: Engine| e == Engine::Sqlite || e == Engine::Mongodb;
     let parse = |col: &str, f: &str| {
         // MongoDB has decimals; only SQLite keeps them as text.
@@ -372,6 +466,9 @@ fn load(text: &str) -> Spec {
         }
         if ep.engine == Engine::Mongodb {
             ep.password = Some(Secret::new(weftcheck_testkit::mongodb::TEST_PASSWORD));
+        }
+        if ep.engine.is_redis_family() {
+            ep.password = Some(Secret::new(kv::TEST_PASSWORD));
         }
     }
     s
@@ -431,7 +528,9 @@ fn workflow(servers: &Servers, from: Engine, to: Engine) -> Result<(), String> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if v.status == Status::Passed || changed.len() != 1 || !changed[0]["columns"].to_string().contains("email") {
+    // A hash field is part of a keyspace's `value` column.
+    let column = if to.is_redis_family() { "value" } else { "email" };
+    if v.status == Status::Passed || changed.len() != 1 || !changed[0]["columns"].to_string().contains(column) {
         return Err(format!(
             "tampering was not reported as one changed email:\n{:#}",
             v.report
