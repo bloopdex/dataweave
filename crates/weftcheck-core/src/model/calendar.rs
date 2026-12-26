@@ -257,6 +257,27 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn hostile_text_is_rejected_without_panicking() {
+        // Regression: a leading multi-byte character used to panic in the date/time split.
+        for s in [
+            "",
+            "ß",
+            "ßT",
+            "🦀 10:00:00",
+            "T",
+            " ",
+            "-",
+            "2024-01-01T",
+            "2024-01-01 25:00:00",
+            "2024-01-01T10:00:00+",
+        ] {
+            assert_eq!(parse_timestamp(s), None, "{s:?}");
+            assert_eq!(parse_timestamptz(s), None, "{s:?}");
+            assert_eq!(parse_date(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
     fn epoch_and_known_dates() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(parse_date("2000-03-01"), Some(11_017));
