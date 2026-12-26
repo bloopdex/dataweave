@@ -2955,6 +2955,7 @@ name = "weftcheck-mssql"
 version = "2.0.0"
 dependencies = [
  "futures-util",
+ "rustls",
  "serde_json",
  "tiberius",
  "tokio",
@@ -2969,6 +2970,7 @@ version = "2.0.0"
 dependencies = [
  "blake3",
  "mysql",
+ "rustls",
  "serde_json",
  "weftcheck-core",
  "weftcheck-testkit",

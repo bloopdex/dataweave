@@ -30,6 +30,9 @@ pub(crate) struct Session {
 }
 
 pub(crate) fn connect(ep: &Endpoint) -> Result<Session> {
+    // tiberius falls back to aws-lc-rs; use ring, the provider the rest of Weftcheck uses.
+    #[allow(deprecated)] // ring lacks post-quantum key exchange: see the shortcut in weftcheck-postgres tls.rs
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let Location::Server(url) = &ep.location else {
         return Err(Error::internal("SQL Server adapter given a non-server endpoint"));
     };

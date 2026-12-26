@@ -31,7 +31,8 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 proptest = "1"
 tempfile = "3"
-# TLS with the ring provider only (aws-lc needs cmake and nasm to build on Windows).
+# TLS with the ring provider (aws-lc needs cmake and nasm to build on Windows). tiberius still links aws-lc-rs as its fallback,
+# so the MySQL and SQL Server adapters install ring as the process default before connecting.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rustls-native-certs = "0.8"

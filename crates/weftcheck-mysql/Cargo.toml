@@ -14,6 +14,7 @@ weftcheck-core.workspace = true
 mysql.workspace = true
 blake3.workspace = true
 serde_json.workspace = true
+rustls.workspace = true
 
 [dev-dependencies]
 weftcheck-testkit.workspace = true
