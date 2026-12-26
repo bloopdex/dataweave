@@ -97,7 +97,47 @@ export const del = <T>(path: string, body: unknown = {}) => api<T>("DELETE", pat
 
 // ------------------------------------------------------------------------------------------------- resources
 
-export type Engine = "postgres" | "mysql" | "mariadb" | "sqlite";
+/** An engine's spec name; the list of engines and what each supports come from GET /connectors. */
+export type Engine = string;
+
+export type Support = "supported" | "supported with limitations" | "planned" | "unsupported";
+
+export interface EngineInfo {
+  name: string;
+  display: string;
+  family: string;
+  connector: string;
+  connector_version: string;
+  tested_versions: string;
+  source: Support;
+  destination: Support;
+  addressing:
+    | { kind: "file" }
+    | { kind: "server"; url: string; schemes: string[]; default_port: number; default_schema: string; ledger: "own_schema" | "destination_schema" };
+  auth: string[];
+  capabilities: Record<string, boolean | string>;
+  privileges: { source: string; destination: string };
+  mapping: string | null;
+  limitations: string[];
+}
+
+export interface PathInfo {
+  source: string;
+  destination: string;
+  status: Support;
+  evidence: string;
+  notes: string[];
+}
+
+export interface Connectors {
+  format: string;
+  version: string;
+  sources: string[];
+  destinations: string[];
+  engines: EngineInfo[];
+  candidates: { name: string; display: string; family: string; status: Support; reason: string }[];
+  paths: PathInfo[];
+}
 
 export interface Connection {
   id: number;

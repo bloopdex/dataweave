@@ -18,11 +18,19 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   (evaluated engines that are not implemented, with the reason) and a `status` and `notes` on each path. The
   change is additive.
 - E009: an invariant on an engine that cannot run invariant queries is refused when the spec loads.
+- **CockroachDB 26.4** as a source and a destination (engine `cockroachdb`, through the PostgreSQL connector):
+  - 9 new tested paths, to and from every other engine, and CockroachDB to CockroachDB (25 in all);
+  - run exclusion by a row lock held in an open transaction, because CockroachDB's advisory locks do not exclude;
+  - hidden columns (`rowid`) are not migrated; snapshots are bounded by the garbage-collection window;
+  - see docs/connectors/cockroachdb.md.
+- CI downloads CockroachDB with a pinned SHA-256 and runs its suite on Linux and Windows.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example
   `oracle`), instead of reporting it as unknown.
 - E003 says which destinations the source can migrate to.
+- The server validates connections from the engine descriptors, and the dashboard reads engine names, URL
+  examples and the ledger option from `/api/v1/connectors` instead of a list of its own.
 
 ## 2.0.0 — 2026-12-26
 

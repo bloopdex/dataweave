@@ -32,7 +32,7 @@ const fn p(source: Engine, destination: Engine, evidence: &'static str) -> Path 
 /// Where the evidence for every path lives.
 const MATRIX_TEST: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
-use Engine::{Mariadb, Mysql, Postgres, Sqlite};
+use Engine::{Cockroach, Mariadb, Mysql, Postgres, Sqlite};
 
 pub const MATRIX: &[Path] = &[
     p(Postgres, Postgres, MATRIX_TEST),
@@ -51,6 +51,15 @@ pub const MATRIX: &[Path] = &[
     p(Sqlite, Mysql, MATRIX_TEST),
     p(Sqlite, Mariadb, MATRIX_TEST),
     p(Sqlite, Sqlite, MATRIX_TEST),
+    p(Cockroach, Cockroach, MATRIX_TEST),
+    p(Cockroach, Postgres, MATRIX_TEST),
+    p(Cockroach, Mysql, MATRIX_TEST),
+    p(Cockroach, Mariadb, MATRIX_TEST),
+    p(Cockroach, Sqlite, MATRIX_TEST),
+    p(Postgres, Cockroach, MATRIX_TEST),
+    p(Mysql, Cockroach, MATRIX_TEST),
+    p(Mariadb, Cockroach, MATRIX_TEST),
+    p(Sqlite, Cockroach, MATRIX_TEST),
 ];
 
 /// Engines that can be read from, and written to, by some path.
@@ -113,8 +122,19 @@ pub fn document() -> serde_json::Value {
             let c = d.capabilities;
             let addressing = match d.addressing {
                 Addressing::Server {
-                    schemes, default_port, ..
-                } => json!({"kind": "server", "url": format!("{}user@host:{default_port}/database", schemes[0]), "schemes": schemes}),
+                    schemes,
+                    default_port,
+                    schema_is_database,
+                    default_schema,
+                    ledger,
+                } => json!({
+                    "kind": "server",
+                    "url": format!("{}user@host:{default_port}/database", schemes[0]),
+                    "schemes": schemes,
+                    "default_port": default_port,
+                    "default_schema": if schema_is_database { "the URL's database" } else { default_schema },
+                    "ledger": match ledger { crate::engines::Ledger::OwnSchema => "own_schema", crate::engines::Ledger::DestinationSchema => "destination_schema" },
+                }),
                 Addressing::File => json!({"kind": "file"}),
             };
             json!({

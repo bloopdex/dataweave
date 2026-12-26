@@ -175,7 +175,13 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 4] = [Engine::Postgres, Engine::Mysql, Engine::Mariadb, Engine::Sqlite];
+    pub const ALL: [Engine; 5] = [
+        Engine::Postgres,
+        Engine::Mysql,
+        Engine::Mariadb,
+        Engine::Sqlite,
+        Engine::Cockroach,
+    ];
 
     pub fn descriptor(self) -> &'static Descriptor {
         DESCRIPTORS
@@ -191,6 +197,11 @@ impl Engine {
     /// MySQL and MariaDB share the protocol, SQL dialect and most type rules.
     pub fn is_mysql_family(self) -> bool {
         matches!(self, Engine::Mysql | Engine::Mariadb)
+    }
+
+    /// Engines spoken to with the PostgreSQL protocol and catalog (one adapter crate).
+    pub fn is_postgres_family(self) -> bool {
+        matches!(self, Engine::Postgres | Engine::Cockroach)
     }
 }
 
@@ -325,6 +336,46 @@ pub static DESCRIPTORS: &[Descriptor] = &[
             "destination tables must be STRICT (refused otherwise, E119): other tables convert values by affinity without an error",
         ],
     },
+    Descriptor {
+        engine: Engine::Cockroach,
+        name: "cockroachdb",
+        display: "CockroachDB",
+        family: Family::Relational,
+        connector: "weftcheck-postgres",
+        tested_versions: "26.4",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["postgresql://", "postgres://"],
+            default_port: 26257,
+            schema_is_database: false,
+            default_schema: "public",
+            ledger: Ledger::OwnSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            snapshot: Snapshot::Bounded(
+                "a serializable read-only transaction, valid while its versions are kept (gc.ttlseconds, 4 hours by \
+                 default)",
+            ),
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: false,
+            text_refuses_nul: false,
+            range: Some(|c, v| pg_range(&c.ty, v)),
+        },
+        source_privileges: "CONNECT on the database; USAGE on the schema; SELECT on the mapped tables",
+        destination_privileges: "CONNECT; INSERT and SELECT on the mapped tables; CREATE on the database (once, for the \
+                                 ledger schema) or a pre-created ledger schema with CREATE, INSERT and SELECT",
+        mapping: None,
+        limitations: &[
+            "the run lock is a row lock held by an open transaction on a second connection, released when the process \
+             ends (CockroachDB's advisory-lock functions do not lock)",
+            "hidden columns (such as rowid) are not migrated: a table without a declared primary key needs source_key",
+            "ARRAY, INTERVAL, INET, geospatial and other unmodelled types are Opaque: usable only through text()",
+        ],
+    },
 ];
 
 /// An evaluated engine that is not implemented (docs/3.0/database-research.md).
@@ -361,13 +412,6 @@ pub static CANDIDATES: &[Candidate] = &[
     c(
         "mssql",
         "Microsoft SQL Server",
-        Relational,
-        Planned,
-        "connector in development for 3.0",
-    ),
-    c(
-        "cockroachdb",
-        "CockroachDB",
         Relational,
         Planned,
         "connector in development for 3.0",

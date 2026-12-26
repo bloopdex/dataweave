@@ -9,6 +9,7 @@ pub enum Engine {
     Sqlite,
     Mysql,
     Mariadb,
+    Cockroach,
 }
 
 impl fmt::Display for Engine {

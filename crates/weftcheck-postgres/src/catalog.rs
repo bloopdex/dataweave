@@ -28,7 +28,14 @@ JOIN pg_type t ON t.oid = a.atttypid
 JOIN pg_namespace tn ON tn.oid = t.typnamespace
 JOIN pg_type bt ON bt.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
 LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT coalesce(c.relispartition, false)";
+
+/// CockroachDB lists hidden columns (the implicit `rowid` of a table without a primary key) in pg_attribute.
+const NOT_HIDDEN: &str = "
+AND NOT EXISTS (SELECT 1 FROM information_schema.columns ic WHERE ic.table_schema = n.nspname
+                AND ic.table_name = c.relname AND ic.column_name = a.attname AND ic.is_hidden = 'YES')";
+
+const COLUMNS_ORDER: &str = "
 ORDER BY c.relname, a.attnum";
 
 const CONSTRAINTS: &str = "
@@ -97,8 +104,8 @@ pub fn canonical(
         },
         "float4" => C::Float { bits: 32 },
         "float8" => C::Float { bits: 64 },
-        "text" => C::text(),
-        "varchar" => C::Text {
+        // CockroachDB's STRING(n) is text with a length modifier; PostgreSQL's text never has one.
+        "text" | "varchar" => C::Text {
             max_chars: len,
             fixed: false,
         },
@@ -118,7 +125,7 @@ pub fn canonical(
     }
 }
 
-pub fn discover(client: &mut Client, schema: &str, context: &str) -> Result<(Dataset, Casts)> {
+pub fn discover(client: &mut Client, engine: Engine, schema: &str, context: &str) -> Result<(Dataset, Casts)> {
     let err = |e| pg_error(e, context);
     let mut enums: HashMap<i64, Vec<String>> = HashMap::new();
     for r in client.query(ENUMS, &[]).map_err(err)? {
@@ -126,7 +133,9 @@ pub fn discover(client: &mut Client, schema: &str, context: &str) -> Result<(Dat
     }
     let mut tables: BTreeMap<String, Table> = BTreeMap::new();
     let mut casts = Casts::new();
-    for r in client.query(COLUMNS, &[&schema]).map_err(err)? {
+    let hidden = if engine == Engine::Cockroach { NOT_HIDDEN } else { "" };
+    let columns = format!("{COLUMNS}{hidden}{COLUMNS_ORDER}");
+    for r in client.query(&columns, &[&schema]).map_err(err)? {
         let (table, name): (String, String) = (r.get(0), r.get(1));
         let (native, base): (String, String) = (r.get(2), r.get(3));
         let (typname, typtype, category): (String, String, String) = (r.get(8), r.get(9), r.get(10));
@@ -143,14 +152,14 @@ pub fn discover(client: &mut Client, schema: &str, context: &str) -> Result<(Dat
             base
         };
         casts.insert((table.clone(), name.clone()), cast);
-        let reltuples: f64 = r.get(14);
+        let reltuples: Option<f64> = r.get(14);
         let t = tables.entry(table.clone()).or_insert_with(|| Table {
             name: table.clone(),
             columns: Vec::new(),
             primary_key: Vec::new(),
             uniques: Vec::new(),
             foreign_keys: Vec::new(),
-            estimated_rows: (reltuples >= 0.0).then_some(reltuples as u64),
+            estimated_rows: reltuples.filter(|n| *n >= 0.0).map(|n| n as u64),
             strict: true,
         });
         t.columns.push(Column {
@@ -204,9 +213,21 @@ pub fn discover(client: &mut Client, schema: &str, context: &str) -> Result<(Dat
             }
         }
     }
+    // A key over a column that is not listed (a hidden one) is not usable: the table then has no such key.
+    for t in tables.values_mut() {
+        let names: std::collections::HashSet<String> = t.columns.iter().map(|c| c.name.clone()).collect();
+        let known = |cols: &[String]| cols.iter().all(|c| names.contains(c));
+        if !known(&t.primary_key) {
+            t.primary_key.clear();
+        }
+        let uniques = std::mem::take(&mut t.uniques);
+        t.uniques = uniques.into_iter().filter(|u| known(u)).collect();
+        let fks = std::mem::take(&mut t.foreign_keys);
+        t.foreign_keys = fks.into_iter().filter(|f| known(&f.columns)).collect();
+    }
     Ok((
         Dataset {
-            engine: Engine::Postgres,
+            engine,
             namespace: schema.to_string(),
             tables,
         },

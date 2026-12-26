@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Download, FlaskConical, Loader2, Play, Plus, ShieldCheck, Trash2, Workflow } from "lucide-react";
 import { ApiError, del, get, post, type Connection, type Job, type LedgerRun, type Migration, type Page, type Schedule } from "../lib/api";
+import { useConnectors } from "../lib/connectors";
 import { useAuth } from "../lib/auth";
 import { Card, ConfirmDialog, Empty, EngineLabel, ErrorNote, Field, Loading, num, PageHeader, StatusBadge, Time } from "../components/ui";
 import { JobsTable } from "../components/JobsTable";
@@ -76,15 +77,11 @@ export function Migrations() {
   );
 }
 
-interface Matrix {
-  paths: { source: string; destination: string }[];
-}
-
 export function NewMigration() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const conns = useQuery({ queryKey: ["connections"], queryFn: () => get<{ items: Connection[] }>("/connections") });
-  const matrix = useQuery({ queryKey: ["connectors"], queryFn: () => get<Matrix>("/connectors") });
+  const matrix = useConnectors();
   const tmpl = useQuery({ queryKey: ["migrations"], queryFn: () => get<{ items: Migration[]; template: string }>("/migrations") });
   const [name, setName] = useState("");
   const [src, setSrc] = useState("");
