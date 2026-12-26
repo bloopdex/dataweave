@@ -464,11 +464,23 @@ impl Destination for RedisDestination {
             .arg(ledger_key(&["lock"]))
             .arg(ledger_key(&["batches", &b.run_id, &b.target]))
             .arg(ledger_key(&["rejects", &b.run_id, &b.target]));
+        // The script refuses keys that exist; two rows of one batch with one key would pass that check together and
+        // the second write would merge into or replace the first. The planner proves keys one-to-one (W103 when it
+        // cannot); this is the runtime guarantee, before anything is sent.
+        let mut seen = std::collections::HashSet::with_capacity(rows.len());
         for r in rows {
             let Value::Bytes(key) = &r[k] else {
                 return Err(row_error(format!("key is {}, not Bytes", r[k].type_name())));
             };
             let full = [pre.as_slice(), key].concat();
+            if !seen.insert(full.clone()) {
+                return Err(Error::precondition(format!(
+                    "{ctx}: two source rows of batch {} compute the same destination key; nothing of the batch was \
+                     written",
+                    b.seq
+                ))
+                .with_hint("the mapping of `key` must give each source key its own destination key"));
+            }
             // A short destination prefix ("w") and a source key ("eftcheck:…") can spell a ledger key.
             if full.starts_with(LEDGER_KEY_PREFIX.as_bytes()) {
                 return Err(Error::precondition(format!(

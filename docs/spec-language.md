@@ -61,6 +61,17 @@ together, each with `line:column` (inside an expression, the column points into 
 - A target's **destination key** is the destination table's primary key (or, if it has none, a unique
   constraint whose columns are all mapped). Its expressions may reference **only source key columns**. This is what
   makes a destination row traceable to exactly one source row and lets `ref()` work.
+- **Keys must stay distinct.** Two source rows must not compute the same destination key. The planner proves the
+  key mapping one-to-one when each destination key column is a source key column, possibly through `text()` of a
+  type with one text form (integers, decimals, text, UUIDs, dates, times, booleans), constant `||` prefixes and
+  suffixes, `required()` and the implicit conversions, when together they determine every source key column, and
+  when the destination compares such keys exactly. Anything else (`lower()`, `substr()`, a key that leaves out a
+  source key column, a float, JSON or fixed-width `char(n)` key, a text or binary key on MySQL, MariaDB, TiDB or SQL
+  Server, whose collations and `BINARY(n)` padding can make distinct values equal) is reported as **W103** in the
+  plan. The proof assumes the destination column's default comparison (PostgreSQL deterministic collations, SQLite
+  `BINARY`); a column declared with a case-insensitive collation is not detected. Whatever the proof, the run
+  enforces it: the destination's key constraint (relational, MongoDB `_id`) or the Redis/Valkey batch script refuses
+  a second row with an existing key, nothing of that batch is written, nothing is overwritten, and the run stops.
 - The **source key** is the source primary key, or `source_key` if the table has none. A declared `source_key`
   must name non-null columns and is checked for uniqueness before a run starts.
 - Several targets may read the same source table (a split). Targets are executed parents-first by their

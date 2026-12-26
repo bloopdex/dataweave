@@ -933,3 +933,80 @@ fn what_cannot_be_copied_is_refused_or_documented() {
         assert!(groups.is_empty());
     });
 }
+
+#[test]
+fn two_source_rows_with_one_destination_key_are_refused_before_anything_is_written() {
+    each_flavor(|s| {
+        let (sdb, ddb) = (s.create_database(), s.create_database());
+        let text = format!(
+            "version = 1\n[source]\n{}[destination]\n{}{TARGET}",
+            endpoint(s, TEST_USER, sdb),
+            endpoint(s, TEST_USER, ddb)
+        );
+        let spec = load(&text);
+        let mut o = open(&spec).unwrap();
+        // Statically, `key = "key"` is one-to-one: the planner proves it, so no W103.
+        let t = o.plan.targets[0].clone();
+        assert_eq!(t.key_mapping, plan::KeyMapping::OneToOne);
+        assert!(
+            o.plan.warnings.iter().all(|w| w.code != "W103"),
+            "{:?}",
+            o.plan.warnings
+        );
+        // At run time, the destination refuses a batch in which two rows compute one key: without the check both
+        // would pass the script's EXISTS test and the second SET would replace the first.
+        o.dst.lock().unwrap();
+        o.dst.ensure_ledger().unwrap();
+        let row = |v: &str| {
+            t.columns
+                .iter()
+                .map(|c| match c.name.as_str() {
+                    "key" => weftcheck_core::model::Value::Bytes(b"same".to_vec()),
+                    "type" => weftcheck_core::model::Value::Text("string".into()),
+                    "value" => weftcheck_core::model::Value::Json(serde_json::json!(v)),
+                    _ => weftcheck_core::model::Value::Null,
+                })
+                .collect::<Vec<_>>()
+        };
+        let other = || {
+            let mut r = row("x");
+            r[t.columns.iter().position(|c| c.name == "key").unwrap()] =
+                weftcheck_core::model::Value::Bytes(b"other".to_vec());
+            r
+        };
+        let batch = weftcheck_core::adapter::BatchRecord {
+            run_id: "r-dup".into(),
+            target: t.name.clone(),
+            seq: 1,
+            low: None,
+            high: vec!["same".into()],
+            read: 3,
+            written: 3,
+            filtered: 0,
+            rejected: 0,
+            fingerprint: "f".into(),
+        };
+        let e = o
+            .dst
+            .write_batch(&t, &[other(), row("first"), row("second")], &[], &batch)
+            .unwrap_err();
+        assert!(e.message.contains("compute the same destination key"), "{}", e.message);
+        assert!(
+            !e.message.contains("same\""),
+            "no key value in the message: {}",
+            e.message
+        );
+        assert!(
+            app_keys(&mut s.conn(ddb)).is_empty(),
+            "nothing of the batch was written"
+        );
+        let batches: i64 = redis::cmd("EXISTS")
+            .arg("weftcheck:batches:r-dup:app")
+            .query(&mut s.conn(ddb))
+            .unwrap();
+        assert_eq!(batches, 0, "no batch record");
+        // The same batch without the duplicate is written.
+        o.dst.write_batch(&t, &[other(), row("first")], &[], &batch).unwrap();
+        assert_eq!(app_keys(&mut s.conn(ddb)).len(), 2);
+    });
+}

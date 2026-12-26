@@ -561,6 +561,11 @@ fn diagnostics_corpus_covers_every_code() {
                 (SPEC.into(), source(), dst)
             }),
         ),
+        (
+            "W103",
+            "not provably one-to-one",
+            Box::new(move || (SPEC.into(), source(), dest())),
+        ),
     ];
 
     for (code, needle, make) in &cases {
@@ -601,4 +606,111 @@ fn diagnostics_corpus_covers_every_code() {
     let missing: Vec<&&str> = emitted.iter().filter(|c| !covered.contains(c)).collect();
     assert!(missing.is_empty(), "codes without a corpus case: {missing:?}");
     assert!(emitted.len() >= 19, "scan found too few codes: {emitted:?}");
+}
+
+#[test]
+fn destination_keys_are_proven_one_to_one_or_warned() {
+    let items = table(
+        "items",
+        vec![col("id", int(32), false), col("name", text(None), true)],
+        &["id"],
+    );
+    let pairs = table(
+        "pairs",
+        vec![col("a", int(32), false), col("b", int(32), false)],
+        &["a", "b"],
+    );
+    let src = dataset(Engine::Postgres, vec![items, pairs]);
+    let key_table = |name: &str, ty: CanonicalType| table(name, vec![col("k", ty, false)], &["k"]);
+    let fixed = CanonicalType::Text {
+        max_chars: Some(20),
+        fixed: true,
+    };
+    let dst = |engine: Engine| {
+        dataset(
+            engine,
+            vec![
+                key_table("t_int", int(64)),
+                key_table("t_text", text(None)),
+                key_table("t_char", fixed.clone()),
+                key_table("t_float", CanonicalType::Float { bits: 64 }),
+            ],
+        )
+    };
+    let compile_key = |engine: Engine, dest: &str, from: &str, key: &str| {
+        let url = |e: Engine| match e {
+            Engine::Mysql => "mysql://w@127.0.0.1:3306/d",
+            _ => "postgres://w@127.0.0.1:5432/d",
+        };
+        let text = format!(
+            "version = 1\n[source]\nengine = \"postgres\"\nurl = \"{}\"\n[destination]\nengine = \"{engine}\"\nurl = \"{}\"\n\
+             [[target]]\ntable = \"{dest}\"\nfrom = \"{from}\"\nignore = [\"name\"]\n[target.columns]\nk = \"{key}\"\n",
+            url(Engine::Postgres),
+            url(engine)
+        )
+        .replace("ignore = [\"name\"]\n", if from == "items" { "ignore = [\"name\"]\n" } else { "" });
+        compile_text(&text, &src, &dst(engine)).unwrap_or_else(|e| panic!("{key}: {e}\n{:#?}", e.diagnostics))
+    };
+    let proven = |engine, dest, from, key| {
+        let p = compile_key(engine, dest, from, key);
+        assert_eq!(
+            p.targets[0].key_mapping,
+            KeyMapping::OneToOne,
+            "{key} into {dest} on {engine}"
+        );
+        assert!(!p.warnings.iter().any(|w| w.code == "W103"), "{key}: {:?}", p.warnings);
+        assert!(!p.describe().contains("key mapping"));
+    };
+    let unproven = |engine, dest, from, key, why: &str| {
+        let p = compile_key(engine, dest, from, key);
+        let KeyMapping::Unproven(reason) = &p.targets[0].key_mapping else {
+            panic!("{key} into {dest} on {engine} was proven one-to-one")
+        };
+        assert!(reason.contains(why), "{key}: {reason}");
+        assert!(
+            p.warnings
+                .iter()
+                .any(|w| w.code == "W103" && w.message.contains(why) && w.message.contains("no overwrite")),
+            "{key}: {:?}",
+            p.warnings
+        );
+        assert!(p.describe().contains("key mapping: not proven one-to-one"));
+        assert_eq!(crate::json::plan(&p)["targets"][0]["key_mapping"]["one_to_one"], false);
+    };
+
+    proven(Engine::Postgres, "t_int", "items", "id");
+    proven(Engine::Postgres, "t_text", "items", "'item:' || text(id)");
+    proven(Engine::Postgres, "t_text", "items", "text(id) || ':' ");
+    proven(Engine::Postgres, "t_text", "items", "required(text(id))");
+    // Integer keys compare exactly whatever the collation.
+    proven(Engine::Mysql, "t_int", "items", "id");
+
+    unproven(
+        Engine::Postgres,
+        "t_text",
+        "items",
+        "lower(text(id))",
+        "not provably one-to-one",
+    );
+    unproven(
+        Engine::Postgres,
+        "t_text",
+        "items",
+        "substr(text(id), 1, 3)",
+        "not provably one-to-one",
+    );
+    unproven(
+        Engine::Postgres,
+        "t_int",
+        "pairs",
+        "a",
+        "does not determine source key column(s) b",
+    );
+    unproven(Engine::Postgres, "t_char", "items", "text(id)", "fixed-width text");
+    unproven(Engine::Postgres, "t_float", "items", "id", "no exact key equality");
+    unproven(Engine::Mysql, "t_text", "items", "text(id)", "collation");
+    assert_eq!(
+        crate::json::plan(&compile_key(Engine::Postgres, "t_int", "items", "id"))["targets"][0]["key_mapping"],
+        serde_json::json!({"one_to_one": true})
+    );
 }
