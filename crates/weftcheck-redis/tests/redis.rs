@@ -72,6 +72,11 @@ fn check(spec: &Spec, o: &mut Opened, r: &run::RunReport) -> verify::Verificatio
         .unwrap_or_else(|e| panic!("verify: {e:?}"))
 }
 
+/// The keys of the `app` keyspace (the ledger's `weftcheck:` keys left out).
+fn app_keys(c: &mut Conn) -> Vec<Vec<u8>> {
+    keys(c).into_iter().filter(|k| k.starts_with(b"app:")).collect()
+}
+
 /// Every key (SCAN, never KEYS), sorted.
 fn keys(c: &mut Conn) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -251,6 +256,22 @@ fn fixture(c: &mut Conn) {
         .cmd("XDEL")
         .arg("app:x:empty")
         .arg("5-0")
+        // Empty streams whose max deleted ID is 0-0: never written to (MKSTREAM), and trimmed to nothing.
+        .cmd("XGROUP")
+        .arg("CREATE")
+        .arg("app:x:mk")
+        .arg("g")
+        .arg("$")
+        .arg("MKSTREAM")
+        .cmd("XADD")
+        .arg("app:x:trim")
+        .arg("3-0")
+        .arg("f")
+        .arg("v")
+        .cmd("XTRIM")
+        .arg("app:x:trim")
+        .arg("MAXLEN")
+        .arg(0)
         .cmd("SET")
         .arg("app:ttl")
         .arg("soon")
@@ -275,7 +296,7 @@ fn same_contents(src: &KvServer, sdb: u32, dst: &KvServer, ddb: u32) {
         contents(&mut src.conn(sdb), b"app:"),
         contents(&mut dst.conn(ddb), b"app:"),
     );
-    assert_eq!(a.len(), 15, "the fixture");
+    assert_eq!(a.len(), 17, "the fixture");
     assert_eq!(
         a.keys().collect::<Vec<_>>(),
         b.keys().collect::<Vec<_>>(),
@@ -299,7 +320,7 @@ fn round_trip(a: &KvServer, b: &KvServer) {
         "[run]\nbatch_size = 4\nallow_nonempty_destination = true\n",
     );
     let (mut o, r) = copy(&spec);
-    assert_eq!(r.targets[0].written, 15);
+    assert_eq!(r.targets[0].written, 17);
     let v = check(&spec, &mut o, &r);
     assert_eq!(v.status, Status::Passed, "{:#}", v.report);
     same_contents(a, sdb, b, ddb);
@@ -331,7 +352,7 @@ fn every_type_round_trips_within_and_between_redis_and_valkey() {
     round_trip(&valkey, &valkey);
     round_trip(&redis, &valkey);
     round_trip(&valkey, &redis);
-    eprintln!("ok: redis→redis, valkey→valkey, redis→valkey, valkey→redis: 15 keys of every type, byte for byte");
+    eprintln!("ok: redis→redis, valkey→valkey, redis→valkey, valkey→redis: 17 keys of every type, byte for byte");
 }
 
 fn each_flavor(test: impl Fn(&KvServer)) {
@@ -629,7 +650,8 @@ fn existing_keys_are_never_overwritten_and_a_failed_batch_leaves_nothing() {
         let mut o = open(&spec).unwrap();
         let e = run::run(&spec, &o.plan, &mut o.src, &mut o.dst, &mut NullSink).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Precondition, "{}", e.message);
-        assert_eq!(keys(&mut dc), [b"app:c".to_vec()], "nothing was written");
+        // Only Weftcheck's own ledger keys may have been created.
+        assert_eq!(app_keys(&mut dc), [b"app:c".to_vec()], "nothing was written");
         drop(o);
 
         // Allowed: the batch holding app:c stops at the existing key and writes nothing of itself.
@@ -700,6 +722,36 @@ fn existing_keys_are_never_overwritten_and_a_failed_batch_leaves_nothing() {
         let (mut o, r) = copy(&spec);
         assert!(r.resumed);
         assert_eq!(check(&spec, &mut o, &r).status, Status::Passed);
+        drop(o);
+
+        // A destination prefix and a source key that together spell a ledger key are refused, not written.
+        let (sdb, ddb) = (s.create_database(), s.create_database());
+        let _: () = redis::cmd("SET")
+            .arg("xeftcheck:runs")
+            .arg("not a ledger")
+            .query(&mut s.conn(sdb))
+            .unwrap();
+        let ep = |db: u32, prefix: &str| {
+            format!(
+                "engine = \"{}\"\nurl = \"{}\"\ntls = \"disable\"\nkeyspaces = {{ app = \"{prefix}\" }}\n",
+                s.flavor.engine(),
+                s.url(TEST_USER, db)
+            )
+        };
+        let spec = load(&format!(
+            "version = 1\n[source]\n{}[destination]\n{}{TARGET}",
+            ep(sdb, "x"),
+            ep(ddb, "w")
+        ));
+        let mut o = open(&spec).unwrap();
+        let e = run::run(&spec, &o.plan, &mut o.src, &mut o.dst, &mut NullSink).unwrap_err();
+        assert!(e.message.contains("reserved for the ledger"), "{}", e.message);
+        drop(o);
+        let runs: String = redis::cmd("TYPE")
+            .arg("weftcheck:runs")
+            .query(&mut s.conn(ddb))
+            .unwrap();
+        assert_eq!(runs, "list", "the ledger is intact");
     });
 }
 
@@ -844,7 +896,7 @@ fn what_cannot_be_copied_is_refused_or_documented() {
         let mut o = open(&spec).unwrap();
         let e = run::run(&spec, &o.plan, &mut o.src, &mut o.dst, &mut NullSink).unwrap_err();
         assert!(e.message.contains("own expiry times"), "{}", e.message);
-        assert_eq!(redis::cmd("DBSIZE").query::<i64>(&mut s.conn(ddb)).unwrap(), 0);
+        assert!(app_keys(&mut s.conn(ddb)).is_empty(), "nothing was written");
         drop(o);
 
         // Consumer groups are not copied (docs/connectors/redis.md): the entries and ID counters are.

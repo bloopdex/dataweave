@@ -19,7 +19,7 @@ const ROOT_PASSWORD: &str = "root-Test-pw-1";
 
 /// What a destination runs (a source uses the read part): docs/connectors/redis.md.
 pub const WRITER_COMMANDS: &str = "+@read +info +select +time +eval +set +hset +hsetnx +rpush +sadd +zadd +xadd \
-                                   +xdel +xsetid +pexpireat +pexpire +del";
+                                   +xdel +xsetid +xgroup|create +xgroup|destroy +pexpireat +pexpire +del";
 pub const READER_COMMANDS: &str = "+@read +info +select";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

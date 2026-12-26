@@ -11,7 +11,7 @@ use serde_json::{Value as J, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use weftcheck_core::adapter::{BatchRecord, Destination, EventRecord, Reject, RowSink, RunRecord};
 use weftcheck_core::model::{Bounded, Dataset, Value};
 use weftcheck_core::plan::TargetPlan;
@@ -64,15 +64,19 @@ local function write(key)
   elseif t == 'stream' then
     local entries, i = tonumber(ARGV[first]), first + 1
     if entries == 0 then
-      redis.call('XADD', key, '0-1', 'weftcheck', '')
-      redis.call('XDEL', key, '0-1')
+      -- An empty stream with every ID counter at zero (an XADD then XDEL would leave max_deleted_id at 0-1,
+      -- which XSETID cannot lower). The group is only the way to create it.
+      redis.call('XGROUP', 'CREATE', key, 'weftcheck', '$', 'MKSTREAM')
+      redis.call('XGROUP', 'DESTROY', key, 'weftcheck')
     end
     for _ = 1, entries do
       local nf = tonumber(ARGV[i + 1])
       redis.call('XADD', key, ARGV[i], unpack(ARGV, i + 2, i + 1 + 2 * nf))
       i = i + 2 + 2 * nf
     end
-    redis.call('XSETID', key, ARGV[i], 'ENTRIESADDED', ARGV[i + 1], 'MAXDELETEDID', ARGV[i + 2])
+    if ARGV[i] ~= '0-0' or ARGV[i + 1] ~= '0' or ARGV[i + 2] ~= '0-0' then
+      redis.call('XSETID', key, ARGV[i], 'ENTRIESADDED', ARGV[i + 1], 'MAXDELETEDID', ARGV[i + 2])
+    end
   else
     error('unknown type ' .. t)
   end
@@ -80,21 +84,36 @@ local function write(key)
     redis.call('PEXPIREAT', key, exp)
   end
 end
+-- Undoes the batch: deletes its keys up to KEYS[upto] (none of them existed when the script started).
+local function fail(upto, err)
+  for j = 4, upto do
+    redis.call('DEL', KEYS[j])
+  end
+  if type(err) == 'table' then
+    err = err.err
+  end
+  return redis.error_reply('WEFTCHECK write failed: ' .. tostring(err))
+end
 for i = 4, #KEYS do
   local ok, err = pcall(write, KEYS[i])
   if not ok then
-    for j = 4, i do
-      redis.call('DEL', KEYS[j])
-    end
-    if type(err) == 'table' then
-      err = err.err
-    end
-    return redis.error_reply('WEFTCHECK write failed: ' .. tostring(err))
+    return fail(i, err)
   end
 end
-redis.call('RPUSH', KEYS[2], ARGV[2])
-for i = 4, 3 + tonumber(ARGV[3]) do
-  redis.call('RPUSH', KEYS[3], ARGV[i])
+-- The ledger records last, the batch record after its rejects: a failure takes back the rejects pushed so far.
+local pushed = 0
+local ok, err = pcall(function()
+  for i = 4, 3 + tonumber(ARGV[3]) do
+    redis.call('RPUSH', KEYS[3], ARGV[i])
+    pushed = pushed + 1
+  end
+  redis.call('RPUSH', KEYS[2], ARGV[2])
+end)
+if not ok then
+  if pushed > 0 then
+    pcall(redis.call, 'RPOP', KEYS[3], pushed)
+  end
+  return fail(#KEYS, err)
 end
 return 'OK'
 "#;
@@ -238,35 +257,67 @@ impl Destination for RedisDestination {
             );
         }
         // The renewer has its own connection: the main one may be busy with a long batch.
-        let mut renewer = connect(&self.ep)?;
+        let renewer = match connect(&self.ep) {
+            Ok(r) => r,
+            Err(e) => {
+                // Not held by anyone who will renew it: give it back rather than leave it for a minute.
+                let _: redis::RedisResult<i64> = redis::cmd("EVAL")
+                    .arg(RELEASE_SCRIPT)
+                    .arg(1)
+                    .arg(&lock)
+                    .arg(&holder)
+                    .query(&mut self.s.conn);
+                return Err(e);
+            }
+        };
+        let ep = self.ep.clone();
         let lost = Arc::new(AtomicBool::new(false));
         let (stop, rx) = mpsc::channel::<()>();
         let thread = {
             let (holder, lost) = (holder.clone(), lost.clone());
             std::thread::spawn(move || {
+                let mut renewer = Some(renewer);
+                let mut renewed_at = Instant::now();
                 loop {
                     match rx.recv_timeout(RENEW) {
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let renewed: redis::RedisResult<i64> = redis::cmd("EVAL")
-                                .arg(RENEW_SCRIPT)
-                                .arg(1)
-                                .arg(&lock)
-                                .arg(&holder)
-                                .arg(LEASE_MS)
-                                .query(&mut renewer.conn);
-                            // A failed renewal is retried; a lock that is no longer ours is lost for good.
-                            if renewed.is_ok_and(|n| n == 0) {
+                            // A dropped connection is opened again at the next attempt.
+                            if renewer.is_none() {
+                                renewer = connect(&ep).ok();
+                            }
+                            let renewed: Option<redis::RedisResult<i64>> = renewer.as_mut().map(|r| {
+                                redis::cmd("EVAL")
+                                    .arg(RENEW_SCRIPT)
+                                    .arg(1)
+                                    .arg(&lock)
+                                    .arg(&holder)
+                                    .arg(LEASE_MS)
+                                    .query(&mut r.conn)
+                            });
+                            match renewed {
+                                Some(Ok(0)) => {
+                                    // No longer ours: lost for good.
+                                    lost.store(true, Ordering::SeqCst);
+                                    return;
+                                }
+                                Some(Ok(_)) => renewed_at = Instant::now(),
+                                Some(Err(_)) => renewer = None,
+                                None => {}
+                            }
+                            // Not renewed for a whole lease: it may have expired, so stop before the next batch.
+                            if renewed_at.elapsed() >= Duration::from_millis(LEASE_MS) {
                                 lost.store(true, Ordering::SeqCst);
-                                return;
                             }
                         }
                         _ => {
-                            let _: redis::RedisResult<i64> = redis::cmd("EVAL")
-                                .arg(RELEASE_SCRIPT)
-                                .arg(1)
-                                .arg(&lock)
-                                .arg(&holder)
-                                .query(&mut renewer.conn);
+                            if let Some(r) = renewer.as_mut() {
+                                let _: redis::RedisResult<i64> = redis::cmd("EVAL")
+                                    .arg(RELEASE_SCRIPT)
+                                    .arg(1)
+                                    .arg(&lock)
+                                    .arg(&holder)
+                                    .query(&mut r.conn);
+                            }
                             return;
                         }
                     }
@@ -417,7 +468,16 @@ impl Destination for RedisDestination {
             let Value::Bytes(key) = &r[k] else {
                 return Err(row_error(format!("key is {}, not Bytes", r[k].type_name())));
             };
-            c.arg([pre.as_slice(), key].concat());
+            let full = [pre.as_slice(), key].concat();
+            // A short destination prefix ("w") and a source key ("eftcheck:…") can spell a ledger key.
+            if full.starts_with(LEDGER_KEY_PREFIX.as_bytes()) {
+                return Err(Error::precondition(format!(
+                    "{ctx}: a key would be written under {LEDGER_KEY_PREFIX}, which is reserved for the ledger; \
+                     nothing of the batch was written"
+                ))
+                .with_hint("choose a destination prefix that cannot spell weftcheck: with the source's keys"));
+            }
+            c.arg(full);
         }
         let batch = json!({
             "seq": b.seq, "low": b.low, "high": b.high, "read": b.read, "written": b.written,

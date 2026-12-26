@@ -57,7 +57,8 @@ other engines (E012). The spec is refused with **E015** when:
 - a prefix starts with `weftcheck:`, which is reserved for the ledger.
 
 `schema` is not used (E012). The ledger's keys (`weftcheck:*`) are never part of a keyspace, even with an empty
-prefix.
+prefix. A destination key that would start with `weftcheck:` (a short prefix such as `w` with a source key
+`eftcheck:…`) stops the run before its batch is written.
 
 ## Least privileges
 
@@ -67,7 +68,8 @@ ACL rules, with one key pattern per keyspace:
   `STRLEN`/`HLEN`/`LLEN`/`SCARD`/`ZCARD`/`XLEN`, `GET`, `HGETALL`, `LRANGE`, `SMEMBERS`, `ZRANGE … WITHSCORES`,
   `XRANGE`, `XINFO STREAM` and, on servers with hash field expiry, `HPEXPIRETIME`. All are in `@read`.
 - **Destination:** the keyspaces' patterns plus `~weftcheck:*`, and
-  `+@read +info +select +time +eval +set +hset +hsetnx +rpush +sadd +zadd +xadd +xdel +xsetid +pexpireat +pexpire +del`.
+  `+@read +info +select +time +eval +set +hset +hsetnx +rpush +sadd +zadd +xadd +xdel +xsetid +xgroup|create +xgroup|destroy +pexpireat +pexpire +del`
+  (`XGROUP` only creates an empty stream: a group is made and dropped at once).
   The batch script runs these commands under the user's ACL; `DEL` only removes keys the same script created in
   the same batch (see below), and the lock's own key.
 

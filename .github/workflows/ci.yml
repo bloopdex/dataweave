@@ -72,8 +72,8 @@ jobs:
             | sha256sum -c -
           tar xzf mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
           echo "WEFTCHECK_MONGOD_BIN=$PWD/mongodb-linux-x86_64-ubuntu2404-8.0.40/bin" >> "$GITHUB_ENV"
-      # Redis is built from the release tarball: the server only (src/, with TLS), not the bundled modules, checked against the SHA-256 in redis/redis-hashes; the
-      # testkit starts one server per test, plaintext and TLS ports, password and ACL users.
+      # Redis: the release tarball, checked against the SHA-256 in redis/redis-hashes; only the server is built (src/,
+      # with TLS), not the bundled modules. The testkit starts one server per test with plaintext and TLS ports.
       - name: Redis 8.12.2
         run: |
           curl -sfLO https://download.redis.io/releases/redis-8.12.2.tar.gz
