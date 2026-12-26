@@ -2,7 +2,7 @@
 
 Tests are part of the implementation. A feature is done when its tests exist and pass.
 
-Run everything: `WEFTCHECK_PG_BIN=<postgres bin> WEFTCHECK_REQUIRE_PG=1 cargo test --workspace --all-features`.
+Run everything: set the server variables below, then `cargo test --workspace --all-features`.
 The benchmark is ignored by default; see [performance.md](performance.md).
 
 ## What exists
@@ -19,6 +19,8 @@ destination and kills the real server before a chosen write.
 | PostgreSQL integration and end to end | `weftcheck-postgres/tests/e2e.rs`: copy and verify, defect classification, drift, server crash mid-run then resume, lock, changed spec refused with a diff, NULL paging, timestamp(p) rounding caught by verification | real PostgreSQL |
 | TLS | `tests/tls.rs`: `disable`, `require`, `verify-full` with and without the CA, wrong host name | real PostgreSQL with a generated CA |
 | SQLite | adapter unit tests; PG→SQLite through the CLI; non-STRICT refused | real SQLite (bundled) |
+| CockroachDB | `weftcheck-cli/tests/cockroach.rs` (see below) | real secure-mode CockroachDB |
+| Compatibility matrix | `weftcheck-connectors/tests/matrix.rs`: every listed path, migrate + verify + tamper detection | real servers of every engine |
 | CLI | `weftcheck-cli/tests/cli.rs`: every command, exit codes, JSON events and reports, spec errors with locations | real binary |
 | Security | password via SCRAM on a SELECT-only role, absent from every output, report, ledger row and the server log; URL passwords refused unechoed; statement guard; row errors never carry values | real binary and PostgreSQL |
 | **E1** fault corpus | `tests/faults.rs` | real PostgreSQL, faults injected with SQL |
@@ -70,14 +72,32 @@ destination and kills the real server before a chosen write.
   - `text()` of timestamps uses the ISO `T` form.
 - The differential test does not generate NULL operands. Null propagation is covered by the property test.
 - Crash injection is at named points, not at random instants.
-- CI (`.github/workflows`) is configured but has not run on a hosted runner. Linux and macOS are untested.
-- Only PostgreSQL 18.7 has been tested.
+- macOS is built in the release workflow but no test runs on it.
 
-## PostgreSQL in tests
+## Database servers in tests
 
-`weftcheck-testkit` runs `initdb` and `pg_ctl` from `WEFTCHECK_PG_BIN` (or `PATH`) on a free port, in a temporary
-directory it removes afterwards. Without binaries, PostgreSQL tests print a loud skip notice. With
-`WEFTCHECK_REQUIRE_PG=1` they fail instead, so a missing database never passes silently.
+Every connector is tested against real servers. `weftcheck-testkit` starts throwaway servers from the binaries,
+or uses servers given by URL (CI service containers). It removes what it created afterwards.
+
+A test whose server is not configured prints a loud `SKIPPED` notice. With the `REQUIRE` variable set, it fails
+instead, and CI sets every one, so a missing database never passes silently.
+
+| Engine | Variables | How the server is provided |
+|---|---|---|
+| PostgreSQL | `WEFTCHECK_PG_BIN` (or `PATH`), `WEFTCHECK_REQUIRE_PG=1` | `initdb`/`pg_ctl` on a free port |
+| MySQL, MariaDB | `WEFTCHECK_MYSQL_BIN`/`WEFTCHECK_MARIADB_BIN`, or `WEFTCHECK_MYSQL_URL`/`WEFTCHECK_MARIADB_URL` (`root@host:port`); `WEFTCHECK_REQUIRE_MYSQL=1` | binaries locally; service containers in CI |
+| CockroachDB | `WEFTCHECK_CRDB_BIN` (the directory holding `cockroach`), `WEFTCHECK_REQUIRE_CRDB=1` | a secure-mode single node with its own CA; root works through `cockroach sql` with a client certificate, and tests connect as a password user over TLS. CI downloads the official binary and checks a pinned SHA-256. |
+
+Per-connector suites:
+- `weftcheck-cli/tests/cockroach.rs`, through the real binary, covers:
+  - discovery of CockroachDB types and hidden columns;
+  - an end-to-end run with verification, and a tampered value detected;
+  - TLS: `disable` refused by a secure node, `verify-full` without the CA refused, `require` accepted;
+  - a wrong password refused, with neither password in any output;
+  - the run lock;
+  - a process abort at every failpoint, then an exact resume.
+- `weftcheck-connectors/tests/matrix.rs` runs the shared workflow for every listed path: discover, compile, copy in
+  several batches, verify, tamper with one value, then verify again, which must fail.
 
 ## Regression policy
 

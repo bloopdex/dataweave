@@ -10,12 +10,13 @@ Nothing else is listed: an engine pair without an end-to-end test is refused, no
 (ADR-011). Engines that were evaluated but are not implemented are listed with their reason in `weftcheck
 connectors` and docs/3.0/database-research.md.
 
-| from \ to | PostgreSQL | MySQL | MariaDB | SQLite |
-|---|---|---|---|---|
-| **PostgreSQL** | tested | tested | tested | tested |
-| **MySQL** | tested | tested | tested | tested |
-| **MariaDB** | tested | tested | tested | tested |
-| **SQLite** | tested | tested | tested | tested |
+| from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB |
+|---|---|---|---|---|---|
+| **PostgreSQL** | tested | tested | tested | tested | tested |
+| **MySQL** | tested | tested | tested | tested | tested |
+| **MariaDB** | tested | tested | tested | tested | tested |
+| **SQLite** | tested | tested | tested | tested | tested |
+| **CockroachDB** | tested | tested | tested | tested | tested |
 
 Versions tested:
 
@@ -25,6 +26,7 @@ Versions tested:
 | MySQL | 8.4.13 | `mysql:8.4` service container |
 | MariaDB | 11.8.10 | `mariadb:11.8` service container |
 | SQLite | bundled with `rusqlite` | bundled with `rusqlite` |
+| CockroachDB | 26.4.3 (official Windows binary, secure mode) | 26.4.3 (official Linux binary, secure mode; also on windows-2025) |
 
 ## What "tested" means
 

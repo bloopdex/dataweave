@@ -19,6 +19,8 @@ pub struct PgDestination {
     client: Client,
     ep: Endpoint,
     casts: Casts,
+    /// CockroachDB: the connection whose open transaction holds the run lock (see `row_lock`).
+    lock_client: Option<Client>,
 }
 
 fn json_key(k: &[String]) -> String {
@@ -35,7 +37,73 @@ impl PgDestination {
             client: connect(ep, false)?,
             ep: ep.clone(),
             casts: Casts::new(),
+            lock_client: None,
         })
+    }
+
+    /// CockroachDB's advisory-lock functions succeed without locking, so the run lock is a row lock: a second
+    /// connection keeps a transaction open holding `FOR UPDATE NOWAIT` on the ledger's lock row. Another process gets
+    /// "lock not available" at once; when this process ends, its connection closes and CockroachDB aborts the
+    /// transaction, releasing the lock.
+    fn row_lock(&mut self) -> Result<()> {
+        if let Some(c) = self.lock_client.as_mut()
+            && c.simple_query("SELECT 1").is_ok()
+        {
+            return Ok(());
+        }
+        self.lock_client = None;
+        let ctx = self.ctx();
+        let s = ident(&self.ep.ledger_schema);
+        let mut c = connect(&self.ep, false)?;
+        // Nothing here may wait for the holder: NOWAIT on the row, and a lock timeout for the insert of a missing row.
+        for sql in [
+            format!("CREATE SCHEMA IF NOT EXISTS {s}"),
+            format!("CREATE TABLE IF NOT EXISTS {s}.run_lock (name text PRIMARY KEY)"),
+            "SET lock_timeout = '2s'".to_string(),
+        ] {
+            guard(&sql)?;
+            c.batch_execute(&sql).map_err(|e| pg_error(e, &ctx))?;
+        }
+        let take = format!("SELECT name FROM {s}.run_lock WHERE name = 'migration' FOR UPDATE NOWAIT");
+        let create = format!("INSERT INTO {s}.run_lock (name) VALUES ('migration')");
+        guard(&take)?;
+        guard(&create)?;
+        use postgres::error::SqlState;
+        let contended = |e: &postgres::Error| {
+            e.code().is_some_and(|c| {
+                [
+                    SqlState::LOCK_NOT_AVAILABLE,
+                    SqlState::UNIQUE_VIOLATION,
+                    SqlState::T_R_SERIALIZATION_FAILURE,
+                ]
+                .contains(c)
+            })
+        };
+        // A crashed predecessor's transaction stays until CockroachDB notices its heartbeat stopped: wait up to 10 s.
+        for attempt in 0..40 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            c.batch_execute("BEGIN").map_err(|e| pg_error(e, &ctx))?;
+            let held = match c.query(&take, &[]) {
+                Ok(rows) if rows.is_empty() => c.execute(&create, &[]).map(|_| ()),
+                Ok(_) => Ok(()),
+                Err(e) => Err(e),
+            };
+            match held {
+                Ok(()) => {
+                    self.lock_client = Some(c);
+                    return Ok(());
+                }
+                Err(e) if contended(&e) => c.batch_execute("ROLLBACK").map_err(|e| pg_error(e, &ctx))?,
+                Err(e) => return Err(pg_error(e, &ctx)),
+            }
+        }
+        Err(
+            Error::precondition("another Weftcheck process is running against this destination").with_hint(
+                "the lock is a row lock held by that process's open transaction: it is released when that process ends",
+            ),
+        )
     }
 
     fn ctx(&self) -> String {
@@ -83,12 +151,15 @@ impl PgDestination {
 impl Destination for PgDestination {
     fn discover(&mut self) -> Result<Dataset> {
         let ctx = self.ctx();
-        let (d, casts) = catalog::discover(&mut self.client, &self.ep.schema, &ctx)?;
+        let (d, casts) = catalog::discover(&mut self.client, self.ep.engine, &self.ep.schema, &ctx)?;
         self.casts = casts;
         Ok(d)
     }
 
     fn lock(&mut self) -> Result<()> {
+        if self.ep.engine == weftcheck_core::model::Engine::Cockroach {
+            return self.row_lock();
+        }
         let key = format!("weftcheck:{}", self.ep.ledger_schema);
         // A crashed predecessor's backend can hold the lock for a moment after its client died: wait up to 5 s.
         let mut got = false;
@@ -134,7 +205,7 @@ INSERT INTO {s}.ledger_meta (format) SELECT {LEDGER_FORMAT} WHERE NOT EXISTS (SE
         );
         self.batch(&ddl)?;
         let formats: Vec<i32> = self
-            .query(&format!("SELECT format FROM {s}.ledger_meta"), &[])?
+            .query(&format!("SELECT format::int4 FROM {s}.ledger_meta"), &[])?
             .iter()
             .map(|r| r.get(0))
             .collect();

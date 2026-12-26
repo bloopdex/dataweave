@@ -108,7 +108,7 @@ fn refs(params: &[Option<String>]) -> Vec<&(dyn ToSql + Sync)> {
 impl Source for PgSource {
     fn discover(&mut self) -> Result<Dataset> {
         let ctx = self.ctx();
-        let (d, casts) = catalog::discover(&mut self.client, &self.ep.schema, &ctx)?;
+        let (d, casts) = catalog::discover(&mut self.client, self.ep.engine, &self.ep.schema, &ctx)?;
         self.casts = casts;
         Ok(d)
     }

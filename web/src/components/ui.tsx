@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Loader2, PauseCircle, X, XCircle } from "lucide-react";
 import type { ApiError, JobStatus } from "../lib/api";
+import { engineInfo, useConnectors } from "../lib/connectors";
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   useEffect(() => {
@@ -247,8 +248,8 @@ export function duration(s: number | null | undefined): string {
 export const num = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString());
 
 export function EngineLabel({ engine }: { engine: string }) {
-  const names: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", sqlite: "SQLite" };
-  return <span>{names[engine] ?? engine}</span>;
+  const c = useConnectors();
+  return <span>{engineInfo(c.data, engine)?.display ?? engine}</span>;
 }
 
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {

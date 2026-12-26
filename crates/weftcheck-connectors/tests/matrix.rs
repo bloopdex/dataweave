@@ -11,6 +11,7 @@ use weftcheck_core::spec::{self, Secret, Spec};
 use weftcheck_core::verify::Status;
 use weftcheck_core::{plan, run, verify};
 use weftcheck_testkit::PgCluster;
+use weftcheck_testkit::cockroach::CrdbServer;
 use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
 
 const EVIDENCE: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
@@ -19,6 +20,7 @@ struct Servers {
     pg: Option<PgCluster>,
     mysql: Option<MyServer>,
     mariadb: Option<MyServer>,
+    crdb: Option<CrdbServer>,
     dir: tempfile::TempDir,
     seq: std::cell::Cell<u32>,
 }
@@ -33,7 +35,7 @@ struct Db {
 
 fn ddl(e: Engine) -> String {
     let (int, bigint, text100, text20, dec12, dec10, ts, boolean, bytes, date, longtext, tail) = match e {
-        Engine::Postgres => (
+        Engine::Postgres | Engine::Cockroach => (
             "integer",
             "bigint",
             "varchar(100)",
@@ -86,11 +88,11 @@ fn ddl(e: Engine) -> String {
 
 fn data(e: Engine) -> String {
     let b = |v: bool| match e {
-        Engine::Postgres => v.to_string(),
+        Engine::Postgres | Engine::Cockroach => v.to_string(),
         _ => (v as u8).to_string(),
     };
     let bytes = |hex: &str| match e {
-        Engine::Postgres => format!("'\\x{hex}'::bytea"),
+        Engine::Postgres | Engine::Cockroach => format!("'\\x{hex}'::bytea"),
         _ => format!("X'{hex}'"),
     };
     let dec = |d: &str| match e {
@@ -124,6 +126,7 @@ impl Servers {
             pg: PgCluster::start(),
             mysql: MyServer::start(Flavor::Mysql),
             mariadb: MyServer::start(Flavor::Mariadb),
+            crdb: CrdbServer::start(),
             dir: tempfile::tempdir().unwrap(),
             seq: Default::default(),
         }
@@ -141,6 +144,7 @@ impl Servers {
         match e {
             Engine::Postgres => self.pg.is_some(),
             Engine::Sqlite => true,
+            Engine::Cockroach => self.crdb.is_some(),
             _ => self.my(e).is_some(),
         }
     }
@@ -171,6 +175,21 @@ impl Servers {
                     name,
                 }
             }
+            Engine::Cockroach => {
+                let node = self.crdb.as_ref().unwrap();
+                let name = format!("m{}", self.seq.get());
+                node.create_database(&name);
+                node.exec(Some(&name), &sql);
+                Db {
+                    engine: e,
+                    toml: format!(
+                        "engine = \"cockroachdb\"\nurl = \"{}\"\ntls = \"verify-full\"\nca_file = '{}'\n",
+                        node.url(&name),
+                        node.ca_file().display()
+                    ),
+                    name,
+                }
+            }
             Engine::Sqlite => {
                 let path = self.dir.path().join(format!("m{}.db", self.seq.get()));
                 rusqlite::Connection::open(&path).unwrap().execute_batch(&sql).unwrap();
@@ -188,6 +207,7 @@ impl Servers {
         let sql = "UPDATE customers SET email = 'tampered@example.com' WHERE id = 2";
         match db.engine {
             Engine::Postgres => self.pg.as_ref().unwrap().exec(&db.name, sql),
+            Engine::Cockroach => self.crdb.as_ref().unwrap().exec(Some(&db.name), sql),
             Engine::Mysql | Engine::Mariadb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
             Engine::Sqlite => {
                 rusqlite::Connection::open(&db.name)
@@ -208,7 +228,7 @@ fn spec_text(src: &Db, dst: &Db) -> String {
             col.to_string()
         }
     };
-    let active = if dst.engine == Engine::Postgres && src.engine != Engine::Postgres {
+    let active = if dst.engine.is_postgres_family() && !src.engine.is_postgres_family() {
         "active = 1".to_string()
     } else {
         "active".to_string()
@@ -235,6 +255,9 @@ fn load(text: &str) -> Spec {
     for ep in [&mut s.source, &mut s.destination] {
         if ep.engine.is_mysql_family() {
             ep.password = Some(Secret::new(TEST_PASSWORD));
+        }
+        if ep.engine == Engine::Cockroach {
+            ep.password = Some(Secret::new(weftcheck_testkit::cockroach::TEST_PASSWORD));
         }
     }
     s

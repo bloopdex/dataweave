@@ -25,8 +25,6 @@ pub struct ConnectionFields {
     pub tls: Option<String>,
 }
 
-pub const ENGINES: [&str; 4] = ["postgres", "mysql", "mariadb", "sqlite"];
-
 impl ConnectionFields {
     /// Field checks done when a connection is saved; the spec parser checks the rest when it is used.
     pub fn validate(&self) -> Result<(), String> {
@@ -34,9 +32,9 @@ impl ConnectionFields {
         if n.is_empty() || n.len() > 64 || n != self.name {
             return Err("name must be 1–64 characters without leading or trailing spaces".into());
         }
-        if !ENGINES.contains(&self.engine.as_str()) {
-            return Err(format!("engine must be one of {}", ENGINES.join(", ")));
-        }
+        let Some(engine) = weftcheck_core::model::Engine::from_name(&self.engine) else {
+            return Err(weftcheck_core::engines::refusal(&self.engine));
+        };
         if let Some(t) = &self.tls
             && !["disable", "require", "verify-full"].contains(&t.as_str())
         {
@@ -49,22 +47,26 @@ impl ConnectionFields {
                 return Err(format!("{k} must be 1–63 characters"));
             }
         }
-        if self.engine == "sqlite" {
-            if self.url.is_some() || self.tls.is_some() || self.schema.is_some() || self.ledger_schema.is_some() {
-                return Err("a sqlite connection takes only a file name".into());
+        match engine.descriptor().addressing {
+            weftcheck_core::engines::Addressing::File => {
+                if self.url.is_some() || self.tls.is_some() || self.schema.is_some() || self.ledger_schema.is_some() {
+                    return Err(format!("a {engine} connection takes only a file name"));
+                }
+                let p = self
+                    .path
+                    .as_deref()
+                    .ok_or_else(|| format!("a {engine} connection needs a file name"))?;
+                sqlite_file_name(p)?;
             }
-            let p = self.path.as_deref().ok_or("a sqlite connection needs a file name")?;
-            sqlite_file_name(p)?;
-        } else {
-            if self.path.is_some() {
-                return Err(format!("{} connections use url, not path", self.engine));
+            weftcheck_core::engines::Addressing::Server {
+                schemes, default_port, ..
+            } => {
+                if self.path.is_some() {
+                    return Err(format!("{engine} connections use url, not path"));
+                }
+                let u = self.url.as_deref().ok_or("url is required")?;
+                spec::parse_server_url(u, schemes, default_port)?;
             }
-            let u = self.url.as_deref().ok_or("url is required")?;
-            let (schemes, port): (&[&str], u16) = match self.engine.as_str() {
-                "postgres" => (&["postgres://", "postgresql://"], 5432),
-                _ => (&["mysql://", "mariadb://"], 3306),
-            };
-            spec::parse_server_url(u, schemes, port)?;
         }
         Ok(())
     }

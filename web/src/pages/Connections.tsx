@@ -4,14 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Database, KeyRound, Loader2, Pencil, Plug, Plus, Trash2, XCircle } from "lucide-react";
 import { ApiError, del, get, post, put, type Connection, type Engine } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { engineInfo, isFile, urlExample, useConnectors } from "../lib/connectors";
 import { Card, ConfirmDialog, Empty, EngineLabel, ErrorNote, Field, Loading, Modal, PageHeader, Time } from "../components/ui";
 
-const ENGINES: { value: Engine; label: string; example: string }[] = [
-  { value: "postgres", label: "PostgreSQL", example: "postgres://reader@db.internal:5432/shop" },
-  { value: "mysql", label: "MySQL", example: "mysql://reader@db.internal:3306/shop" },
-  { value: "mariadb", label: "MariaDB", example: "mariadb://reader@db.internal:3306/shop" },
-  { value: "sqlite", label: "SQLite", example: "shop.db" },
-];
 
 interface Form {
   name: string;
@@ -50,7 +45,10 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
     setShown({ open, editing });
     if (open) setF(editing ? toForm(editing) : blank);
   }
-  const sqlite = f.engine === "sqlite";
+  const connectors = useConnectors();
+  const info = engineInfo(connectors.data, f.engine);
+  const sqlite = isFile(info);
+  const ownLedger = info?.addressing.kind === "server" && info.addressing.ledger === "own_schema";
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const save = useMutation({
     mutationFn: () => {
@@ -60,7 +58,7 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
         url: sqlite ? null : f.url.trim() || null,
         path: sqlite ? f.path.trim() || null : null,
         schema: sqlite ? null : f.schema.trim() || null,
-        ledger_schema: sqlite || f.engine !== "postgres" ? null : f.ledger_schema.trim() || null,
+        ledger_schema: ownLedger ? f.ledger_schema.trim() || null : null,
         tls: sqlite ? null : f.tls || null,
         password: !sqlite && f.password ? f.password : null,
         clear_password: f.clear_password,
@@ -72,7 +70,7 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
       onClose(c);
     },
   });
-  const ex = ENGINES.find((e) => e.value === f.engine)!;
+  const ex = { example: urlExample(info) };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate();
@@ -103,9 +101,9 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
           <Field label="Engine">
             {(id) => (
               <select id={id} className="input" value={f.engine} onChange={(e) => set("engine", e.target.value as Engine)}>
-                {ENGINES.map((e) => (
-                  <option key={e.value} value={e.value}>
-                    {e.label}
+                {(connectors.data?.engines ?? []).map((e) => (
+                  <option key={e.name} value={e.name}>
+                    {e.display}
                   </option>
                 ))}
               </select>
@@ -149,10 +147,10 @@ function ConnectionForm({ open, editing, onClose }: { open: boolean; editing: Co
                 </select>
               )}
             </Field>
-            <Field label="Schema" hint={f.engine === "postgres" ? "Default: public." : "Default: the URL's database."}>
+            <Field label="Schema" hint={info?.addressing.kind === "server" ? `Default: ${info.addressing.default_schema}.` : undefined}>
               {(id, d) => <input id={id} aria-describedby={d} className="input" value={f.schema} onChange={(e) => set("schema", e.target.value)} />}
             </Field>
-            {f.engine === "postgres" && (
+            {ownLedger && (
               <Field label="Ledger schema" hint="Destination only. Default: weftcheck.">
                 {(id, d) => <input id={id} aria-describedby={d} className="input" value={f.ledger_schema} onChange={(e) => set("ledger_schema", e.target.value)} />}
               </Field>
@@ -270,7 +268,7 @@ export function Connections() {
                     <td className="max-w-xs truncate font-mono text-xs" title={c.url ?? c.path ?? ""}>
                       {c.url ?? c.path}
                     </td>
-                    <td className="text-sm">{c.engine === "sqlite" ? "—" : (c.tls ?? "default")}</td>
+                    <td className="text-sm">{c.path ? "—" : (c.tls ?? "default")}</td>
                     <td>{c.has_password ? <span className="badge bg-surface-2"><KeyRound size={12} aria-hidden /> stored</span> : <span className="text-sm text-muted">none</span>}</td>
                     <td className="tabular-nums">{c.used_by_migrations} migration{c.used_by_migrations === 1 ? "" : "s"}</td>
                     <td className="text-right">
@@ -322,9 +320,12 @@ export function ConnectionDetail() {
       nav("/connections");
     },
   });
+  const connectors = useConnectors();
   const c = q.data;
   if (q.error) return <ErrorNote error={q.error} />;
   if (!c) return <Loading />;
+  const info = engineInfo(connectors.data, c.engine);
+  const ownLedger = info?.addressing.kind === "server" && info.addressing.ledger === "own_schema";
 
   return (
     <>
@@ -354,8 +355,8 @@ export function ConnectionDetail() {
             {[
               ["Engine", <EngineLabel key="e" engine={c.engine} />],
               ["Schema", c.schema ?? "default"],
-              ...(c.engine === "postgres" ? [["Ledger schema", c.ledger_schema ?? "weftcheck"]] : []),
-              ["TLS", c.engine === "sqlite" ? "not applicable" : (c.tls ?? "default")],
+              ...(ownLedger ? [["Ledger schema", c.ledger_schema ?? "weftcheck"]] : []),
+              ["TLS", c.path ? "not applicable" : (c.tls ?? "default")],
               ["Password", c.has_password ? "stored, encrypted" : "none"],
               ["Used by", `${c.used_by_migrations} migration(s)`],
               ["Updated", <Time key="t" at={c.updated_at} />],
