@@ -29,10 +29,37 @@ const fn p(source: Engine, destination: Engine, evidence: &'static str) -> Path 
     }
 }
 
+const fn limited(source: Engine, destination: Engine, notes: &'static [&'static str]) -> Path {
+    Path {
+        source,
+        destination,
+        status: Support::Limited,
+        evidence: MATRIX_TEST,
+        notes,
+    }
+}
+
+/// Into MongoDB: what a relational row becomes (ADR-012).
+const MONGO_IN: &[&str] = &[
+    "the destination collection's validator declares the document shape (E121 otherwise)",
+    "BSON dates keep milliseconds and there is no date or time type: write those as strings with text(), finer \
+     timestamps are row errors",
+    "foreign keys become ref() relationships, verified with $lookup",
+];
+/// Out of MongoDB: what a document becomes.
+const MONGO_OUT: &[&str] = &[
+    "only fields the validator types become columns; every other field is Json in `document`",
+    "_id is the source key",
+];
+const MONGO_BOTH: &[&str] = &[
+    "fields the validator types, and every other field through `document`, keep their BSON types",
+    "the order of fields inside nested objects is not preserved",
+];
+
 /// Where the evidence for every path lives.
 const MATRIX_TEST: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
-use Engine::{Cockroach, Mariadb, Mssql, Mysql, Postgres, Sqlite, Tidb};
+use Engine::{Cockroach, Mariadb, Mongodb, Mssql, Mysql, Postgres, Sqlite, Tidb};
 
 pub const MATRIX: &[Path] = &[
     p(Postgres, Postgres, MATRIX_TEST),
@@ -84,6 +111,21 @@ pub const MATRIX: &[Path] = &[
     p(Sqlite, Mssql, MATRIX_TEST),
     p(Cockroach, Mssql, MATRIX_TEST),
     p(Tidb, Mssql, MATRIX_TEST),
+    limited(Mongodb, Mongodb, MONGO_BOTH),
+    limited(Mongodb, Postgres, MONGO_OUT),
+    limited(Mongodb, Mysql, MONGO_OUT),
+    limited(Mongodb, Mariadb, MONGO_OUT),
+    limited(Mongodb, Sqlite, MONGO_OUT),
+    limited(Mongodb, Cockroach, MONGO_OUT),
+    limited(Mongodb, Tidb, MONGO_OUT),
+    limited(Mongodb, Mssql, MONGO_OUT),
+    limited(Postgres, Mongodb, MONGO_IN),
+    limited(Mysql, Mongodb, MONGO_IN),
+    limited(Mariadb, Mongodb, MONGO_IN),
+    limited(Sqlite, Mongodb, MONGO_IN),
+    limited(Cockroach, Mongodb, MONGO_IN),
+    limited(Tidb, Mongodb, MONGO_IN),
+    limited(Mssql, Mongodb, MONGO_IN),
 ];
 
 /// Engines that can be read from, and written to, by some path.

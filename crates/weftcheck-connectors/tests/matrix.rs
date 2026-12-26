@@ -12,6 +12,7 @@ use weftcheck_core::verify::Status;
 use weftcheck_core::{plan, run, verify};
 use weftcheck_testkit::PgCluster;
 use weftcheck_testkit::cockroach::CrdbServer;
+use weftcheck_testkit::mongodb::MongoServer;
 use weftcheck_testkit::mssql::MsServer;
 use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
 
@@ -24,6 +25,7 @@ struct Servers {
     tidb: Option<MyServer>,
     crdb: Option<CrdbServer>,
     mssql: Option<MsServer>,
+    mongo: Option<MongoServer>,
     dir: tempfile::TempDir,
     seq: std::cell::Cell<u32>,
 }
@@ -83,6 +85,7 @@ fn ddl(e: Engine) -> String {
             "nvarchar(max)",
             "",
         ),
+        Engine::Mongodb => unreachable!("MongoDB collections come from MONGO_COLLECTIONS"),
     };
     format!(
         "CREATE TABLE customers (id {int} PRIMARY KEY, email {text100} NOT NULL, name {text100}, \
@@ -102,6 +105,37 @@ fn ddl(e: Engine) -> String {
         }
     )
 }
+
+// The fixture as validated collections. MongoDB has no date-only type and its dates keep milliseconds, so `created` and
+// `placed_on` are strings, as in SQLite; a NULL is an absent field.
+const MONGO_COLLECTIONS: &str = r#"[
+  {"create": "customers", "validator": {"$jsonSchema": {"bsonType": "object", "additionalProperties": false,
+    "required": ["_id", "email", "balance", "created", "active"],
+    "properties": {"_id": {"bsonType": "int"}, "email": {"bsonType": "string", "maxLength": 100},
+      "name": {"bsonType": "string", "maxLength": 100}, "balance": {"bsonType": "decimal"},
+      "created": {"bsonType": "string"}, "active": {"bsonType": "bool"}, "note": {"bsonType": "string"},
+      "payload": {"bsonType": "binData"}}}}},
+  {"create": "orders", "validator": {"$jsonSchema": {"bsonType": "object", "additionalProperties": false,
+    "required": ["_id", "amount", "placed_on", "status"],
+    "properties": {"_id": {"bsonType": "long"}, "customer_id": {"bsonType": "int"}, "amount": {"bsonType": "decimal"},
+      "placed_on": {"bsonType": "string"}, "status": {"bsonType": "string", "maxLength": 20}}}}}
+]"#;
+
+const MONGO_DOCUMENTS: &str = r#"[
+  {"insert": "customers", "documents": [
+    {"_id": 1, "email": "ann@example.com", "name": "Ann", "balance": {"$numberDecimal": "10.50"},
+     "created": "2024-01-01 00:00:00", "active": true},
+    {"_id": 2, "email": "zoë@exämple.com", "name": "Zoë 🌍", "balance": {"$numberDecimal": "-0.50"},
+     "created": "2024-02-29 13:05:00.000001", "active": false, "note": "tab\there\nnewline",
+     "payload": {"$binary": {"base64": "AP8=", "subType": "00"}}},
+    {"_id": 3, "email": "c@example.com", "balance": {"$numberDecimal": "9999999999.99"},
+     "created": "1999-12-31 23:59:59.999999", "active": true, "note": "trailing  ",
+     "payload": {"$binary": {"base64": "", "subType": "00"}}}]},
+  {"insert": "orders", "documents": [
+    {"_id": {"$numberLong": "10"}, "customer_id": 1, "amount": {"$numberDecimal": "5.00"}, "placed_on": "2024-03-01", "status": "paid"},
+    {"_id": {"$numberLong": "11"}, "customer_id": 1, "amount": {"$numberDecimal": "0.01"}, "placed_on": "2024-03-02", "status": "new"},
+    {"_id": {"$numberLong": "12"}, "customer_id": 3, "amount": {"$numberDecimal": "100.00"}, "placed_on": "1000-01-01", "status": "new"}]}
+]"#;
 
 fn data(e: Engine) -> String {
     let b = |v: bool| match e {
@@ -147,6 +181,7 @@ impl Servers {
             tidb: MyServer::start(Flavor::Tidb),
             crdb: CrdbServer::start(),
             mssql: MsServer::start(),
+            mongo: MongoServer::start(),
             dir: tempfile::tempdir().unwrap(),
             seq: Default::default(),
         }
@@ -167,6 +202,7 @@ impl Servers {
             Engine::Sqlite => true,
             Engine::Cockroach => self.crdb.is_some(),
             Engine::Mssql => self.mssql.is_some(),
+            Engine::Mongodb => self.mongo.is_some(),
             _ => self.my(e).is_some(),
         }
     }
@@ -174,6 +210,23 @@ impl Servers {
     /// A database holding the fixture schema, with the fixture rows when `rows`.
     fn create(&self, e: Engine, rows: bool) -> Db {
         self.seq.set(self.seq.get() + 1);
+        if e == Engine::Mongodb {
+            let m = self.mongo.as_ref().unwrap();
+            let name = m.create_database("m");
+            m.run(&name, MONGO_COLLECTIONS);
+            if rows {
+                m.run(&name, MONGO_DOCUMENTS);
+            }
+            return Db {
+                engine: e,
+                toml: format!(
+                    "engine = \"mongodb\"\nurl = \"{}\"\ntls = \"verify-full\"\nca_file = '{}'\n",
+                    m.url(&name),
+                    m.ca_file().display()
+                ),
+                name,
+            };
+        }
         let sql = if rows { ddl(e) + &data(e) } else { ddl(e) };
         match e {
             Engine::Postgres => {
@@ -225,6 +278,7 @@ impl Servers {
                     name,
                 }
             }
+            Engine::Mongodb => unreachable!("handled above"),
             Engine::Sqlite => {
                 let path = self.dir.path().join(format!("m{}.db", self.seq.get()));
                 rusqlite::Connection::open(&path).unwrap().execute_batch(&sql).unwrap();
@@ -245,6 +299,12 @@ impl Servers {
             Engine::Cockroach => self.crdb.as_ref().unwrap().exec(Some(&db.name), sql),
             Engine::Mysql | Engine::Mariadb | Engine::Tidb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
             Engine::Mssql => self.mssql.as_ref().unwrap().exec(&db.name, sql),
+            Engine::Mongodb => {
+                self.mongo.as_ref().unwrap().run(
+                    &db.name,
+                    r#"[{"update": "customers", "updates": [{"q": {"_id": 2}, "u": {"$set": {"email": "tampered@example.com"}}}]}]"#,
+                );
+            }
             Engine::Sqlite => {
                 rusqlite::Connection::open(&db.name)
                     .unwrap()
@@ -255,17 +315,27 @@ impl Servers {
     }
 }
 
-/// The mapping for a pair: SQLite keeps decimals, timestamps and dates as canonical text, and booleans as integers.
+/// The mapping for a pair: SQLite keeps decimals, timestamps and dates as canonical text, and booleans as integers;
+/// MongoDB keeps timestamps and dates as text and names its key `_id`.
 fn spec_text(src: &Db, dst: &Db) -> String {
+    let textual = |e: Engine| e == Engine::Sqlite || e == Engine::Mongodb;
     let parse = |col: &str, f: &str| {
-        if src.engine == Engine::Sqlite && dst.engine != Engine::Sqlite {
+        // MongoDB has decimals; only SQLite keeps them as text.
+        let convert = if f == "decimal" {
+            src.engine == Engine::Sqlite && dst.engine != Engine::Sqlite
+        } else {
+            textual(src.engine) && !textual(dst.engine)
+        };
+        if convert {
             format!("{f}({col})")
         } else {
             col.to_string()
         }
     };
+    let id = |e: Engine| if e == Engine::Mongodb { "_id" } else { "id" };
+    let (src_id, dst_id) = (id(src.engine), id(dst.engine));
     // Engines with a boolean type; the others keep booleans as integers.
-    let boolean = |e: Engine| e.is_postgres_family() || e == Engine::Mssql;
+    let boolean = |e: Engine| e.is_postgres_family() || e == Engine::Mssql || e == Engine::Mongodb;
     let active = if boolean(dst.engine) && !boolean(src.engine) {
         "active = 1".to_string()
     } else {
@@ -274,10 +344,10 @@ fn spec_text(src: &Db, dst: &Db) -> String {
     format!(
         "version = 1\n[source]\n{}\n[destination]\n{}\n[run]\nbatch_size = 2\n\n\
          [[target]]\ntable = \"customers\"\nfrom = \"customers\"\n[target.columns]\n\
-         id = \"id\"\nemail = \"email\"\nname = \"name\"\nbalance = \"{}\"\ncreated = \"{}\"\nactive = \"{active}\"\n\
+         {dst_id} = \"{src_id}\"\nemail = \"email\"\nname = \"name\"\nbalance = \"{}\"\ncreated = \"{}\"\nactive = \"{active}\"\n\
          note = \"note\"\npayload = \"payload\"\n\n\
          [[target]]\ntable = \"orders\"\nfrom = \"orders\"\n[target.columns]\n\
-         id = \"id\"\ncustomer_id = \"ref('customers', customer_id)\"\namount = \"{}\"\nplaced_on = \"{}\"\n\
+         {dst_id} = \"{src_id}\"\ncustomer_id = \"ref('customers', customer_id)\"\namount = \"{}\"\nplaced_on = \"{}\"\n\
          status = \"status\"\n",
         src.toml,
         dst.toml,
@@ -299,6 +369,9 @@ fn load(text: &str) -> Spec {
         }
         if ep.engine == Engine::Mssql {
             ep.password = Some(Secret::new(weftcheck_testkit::mssql::TEST_PASSWORD));
+        }
+        if ep.engine == Engine::Mongodb {
+            ep.password = Some(Secret::new(weftcheck_testkit::mongodb::TEST_PASSWORD));
         }
     }
     s

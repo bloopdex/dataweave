@@ -516,6 +516,20 @@ fn diagnostics_corpus_covers_every_code() {
             }),
         ),
         (
+            "E121",
+            "no enforced validator",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.engine = Engine::Mongodb;
+                dst.tables.get_mut("orders").unwrap().strict = false;
+                let text = SPEC.replace(
+                    "engine = \"postgres\"\nurl = \"postgres://writer@127.0.0.1:5432/shop_v2\"",
+                    "engine = \"mongodb\"\nurl = \"mongodb://writer@127.0.0.1:27017/shop_v2\"",
+                );
+                (text, source(), dst)
+            }),
+        ),
+        (
             "W101",
             "regions",
             Box::new(move || {

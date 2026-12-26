@@ -1,6 +1,6 @@
 # ADR-012: Explicit mappings for document and key-value engines
 
-- Status: accepted (2026-12-26)
+- Status: accepted (2026-12-26); MongoDB section amended when the connector was built (2026-12-26)
 
 **Context.** The planner, executor and verifier work on a tabular canonical model (ADR-003). MongoDB documents
 have no fixed shape, nest objects and arrays, and carry BSON types JSON lacks. Redis keys hold strings or hashes of
@@ -29,31 +29,39 @@ never by inference. Anything outside the declared mapping is carried losslessly 
     | `date` | TimestampTz (milliseconds) |
     | `objectId` | Text of 24 lowercase hex digits |
     | `binData` | Bytes |
-    | `object`, `array` | Json (canonical Extended JSON) |
+    | `object`, `array` | Json (the JSON form below) |
     | anything else | Opaque |
-- **`_id`** is the key. Its type is the validator's, or the single BSON type all `_id` values share. A collection
-  whose `_id` values mix types is refused as a source, because key order would not be well defined.
-- **`document`** is a Json column holding every field that is neither `_id` nor a typed column, as MongoDB
-  *canonical* Extended JSON v2. Canonical, not relaxed: relaxed JSON turns a small `long` into an `int`, and a
-  migration must not change types. When there are no such fields, the value is NULL. A source collection without a
-  validator therefore has the columns `_id` and `document`, which is lossless. Extracting a field is an explicit
-  expression (`json_get`, `json_text`).
+- **`_id`** is the key. Its type is the validator's, or else the type of the first `_id` in `_id` order. A source
+  checks that every `_id` has that type before reading, and refuses a collection whose `_id` values mix types,
+  because key order would not be well defined.
+- **`document`** is a Json column holding every field that is neither `_id` nor a typed column (`weftcheck_document`
+  when a property is called `document`). When there are no such fields, the value is NULL. A source collection
+  without a validator therefore has the columns `_id` and `document`, which is lossless. Extracting a field is an
+  explicit expression (`json_get`, `json_text`).
   - The `document` column is not offered on a destination collection whose validator sets
     `additionalProperties: false`.
-  - A `document` value that is not a JSON object, or that names a typed column or `_id`, is a row error. So is an
-    empty object, which reads back as NULL.
-- **Destination collections must exist and have a validator** that declares `_id`'s type. Weftcheck creates no
-  collections (ADR-008). Without a declared shape, there is nothing to plan or verify against.
-- **Writing a Json value into BSON** follows Extended JSON: wrappers such as `$numberLong` and `$date` keep their
-  types. A bare JSON number is written as an `int`/`long` when it is integral and fits. Otherwise it is written as a
-  `double` only if the double reads back as the same decimal number; a number that needs more precision is a row
-  error, with the hint to use `$numberDecimal`.
+  - A `document` value that is not a JSON object is a row error. So is an empty object, which reads back as NULL.
+    A `document` that names a typed column or `_id` stops the run.
+- **Destination collections must exist and have an enforced validator** (`validationLevel: "strict"`,
+  `validationAction: "error"`) that declares `_id` with one type; otherwise the plan is refused (E121). Weftcheck
+  creates no collections (ADR-008). Without a declared, enforced shape, there is nothing to plan or verify against.
+- **NULL** is an absent field. BSON `null` also reads as NULL.
+- **The JSON form** is canonical Extended JSON v2, except that numbers JSON carries without ambiguity are plain:
+  `int`, `long` outside the `int` range, and finite non-integral `double`. Fully canonical JSON was the first
+  choice, but it wraps every `int` (`{"$numberInt": "7"}`), so a relational number written into an object could not
+  be plain JSON. Relaxed JSON was rejected because it turns a small `long` into an `int`. The chosen form is
+  one-to-one, so a document read and written back keeps every BSON type.
+  - Writing is the inverse. A value that would not read back as written is refused: a number no BSON type holds
+    exactly is a row error (hint: `$numberDecimal`), and a wrapper not in canonical form stops the run.
 - **Transactions:** a destination must be a replica set or a sharded cluster, because multi-document transactions
-  need one. A standalone server is refused as a destination when connecting. A batch's documents and its ledger
-  records (collections `weftcheck_*`) commit in one transaction.
+  need one, and snapshot reads need one too. A standalone server is refused when connecting, as a source and as a
+  destination. A batch's documents and its ledger records (collections `weftcheck_*`) commit in one transaction.
 - **Snapshot:** sources and verification use snapshot sessions. They are consistent only within the server's
   snapshot history window (`minSnapshotHistoryWindowInSeconds`, 300 s by default). A verification or a page read
   that outlives it fails with the server's error, never with a partial result.
+- **Run lock:** a lease document in `weftcheck_lock`, taken by an upsert that matches only an expired lease (by the
+  server's clock), renewed every 15 s, expiring after 60 s. Each batch transaction checks that the lease is still
+  held, so a process that lost it cannot write. MongoDB has no session-scoped lock to use instead.
 
 ### Redis and Valkey (key-value)
 

@@ -46,6 +46,7 @@ jobs:
       WEFTCHECK_REQUIRE_CRDB: "1"
       WEFTCHECK_REQUIRE_TIDB: "1"
       WEFTCHECK_REQUIRE_MSSQL: "1"
+      WEFTCHECK_REQUIRE_MONGODB: "1"
       WEFTCHECK_MYSQL_URL: root@127.0.0.1:3306
       WEFTCHECK_TIDB_URL: root@127.0.0.1:4000
       WEFTCHECK_MSSQL_URL: sa@127.0.0.1:1433
@@ -61,6 +62,14 @@ jobs:
           echo "3ff83765537e32622fbd175091277a0709f3190dc7e0e58b9f9c53843c41f461  cockroach-v26.4.3.linux-amd64.tgz" | sha256sum -c -
           tar xzf cockroach-v26.4.3.linux-amd64.tgz
           echo "WEFTCHECK_CRDB_BIN=$PWD/cockroach-v26.4.3.linux-amd64" >> "$GITHUB_ENV"
+      # MongoDB runs from the official build, checked against a pinned SHA-256; the testkit starts a replica set.
+      - name: MongoDB 8.0.40
+        run: |
+          curl -sfLO https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
+          echo "edaa3ca6b02ee9f48b980fbd435b463701dc24a881bd071739241d4aadafa9fa  mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz" \
+            | sha256sum -c -
+          tar xzf mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
+          echo "WEFTCHECK_MONGOD_BIN=$PWD/mongodb-linux-x86_64-ubuntu2404-8.0.40/bin" >> "$GITHUB_ENV"
       # TiDB has no Windows build: Linux only, pinned by digest, started after checkout to mount its config.
       - name: TiDB 8.5.8
         run: >-
@@ -89,6 +98,7 @@ jobs:
     env:
       WEFTCHECK_REQUIRE_PG: "1"
       WEFTCHECK_REQUIRE_CRDB: "1"
+      WEFTCHECK_REQUIRE_MONGODB: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Locate the runner's PostgreSQL binaries
@@ -101,6 +111,13 @@ jobs:
           if ((Get-FileHash crdb.zip -Algorithm SHA256).Hash -ne "2D3E8271AE78A357C516E365F52D2936E3D8C92FCCED3579ECE12279BB9DADE6") { throw "checksum mismatch" }
           Expand-Archive crdb.zip -DestinationPath .
           echo "WEFTCHECK_CRDB_BIN=$PWD\cockroach-v26.4.3.windows-6.2-amd64" >> $env:GITHUB_ENV
+      - name: MongoDB 8.0.40
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.0.40.zip -OutFile mongodb.zip
+          if ((Get-FileHash mongodb.zip -Algorithm SHA256).Hash -ne "24F564E8287FFDE78BF7504452CA077F81E3F9F80412FAC52B278691DA9B2720") { throw "checksum mismatch" }
+          Expand-Archive mongodb.zip -DestinationPath .
+          echo "WEFTCHECK_MONGOD_BIN=$PWD\mongodb-win32-x86_64-windows-8.0.40\bin" >> $env:GITHUB_ENV
       - run: cargo test --workspace --all-features -- --show-output
 
   supply-chain:

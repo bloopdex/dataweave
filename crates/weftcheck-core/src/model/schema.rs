@@ -12,6 +12,7 @@ pub enum Engine {
     Cockroach,
     Tidb,
     Mssql,
+    Mongodb,
 }
 
 impl fmt::Display for Engine {

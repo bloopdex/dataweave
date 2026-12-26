@@ -38,6 +38,18 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - identity columns through `SET IDENTITY_INSERT`, the run lock through `sp_getapplock`, and verification in
     SNAPSHOT isolation;
   - see docs/connectors/sqlserver.md.
+- **MongoDB 8.0** as a source and a destination (engine `mongodb`, new crate `weftcheck-mongodb`), supported with
+  limitations:
+  - 15 new paths, to and from every other engine and MongoDB to MongoDB (64 in all);
+  - an explicit document mapping (ADR-012): columns come from the collection's `$jsonSchema` validator, `_id` is
+    the key, and every other field travels as Json in `document`, keeping its BSON type;
+  - destinations need an enforced validator that declares `_id` (new diagnostic E121); standalone servers are
+    refused, because transactions and snapshot reads need a replica set;
+  - relational values BSON would change (longer strings, finer timestamps, decimals beyond 34 digits) are rejected
+    per row;
+  - batches commit in a transaction with their ledger records, and runs exclude each other with a lease lock;
+  - CI runs the official build on Linux and Windows, checked against a pinned SHA-256;
+  - see docs/connectors/mongodb.md.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example

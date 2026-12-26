@@ -49,7 +49,7 @@ server fails the job instead of skipping.
 
 | Engine | Client | Fit | 3.0 decision |
 |---|---|---|---|
-| MongoDB | `mongodb` 3.x (Apache-2.0), async | Schemaless, so it needs an explicit mapping (ADR-012):<br>• (a) multi-document transactions need a replica set: the connector refuses a standalone server as a destination;<br>• (c) and (d) snapshot sessions are consistent only within the snapshot history window (5 minutes by default);<br>• (e) `_id` order is stable within one BSON type | **Implement** (local zip; CI container as a single-node replica set) |
+| MongoDB | `mongodb` 3.x (Apache-2.0), sync API, rustls | Schemaless, so it needs an explicit mapping (ADR-012):<br>• (a) multi-document transactions need a replica set: the connector refuses a standalone server;<br>• (c) and (d) snapshot sessions are consistent only within the snapshot history window (5 minutes by default);<br>• (e) `_id` order is stable within one BSON type | **Implemented**, supported with limitations (official build locally and in CI, single-node replica set): docs/connectors/mongodb.md |
 | Couchbase | no GA Rust SDK | — | **Unsupported** |
 | RavenDB | no Rust client | — | **Unsupported** |
 

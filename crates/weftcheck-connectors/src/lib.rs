@@ -15,6 +15,7 @@ pub fn open_source(ep: &Endpoint) -> Result<BoxSource> {
         Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlSource::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteSource::open(ep)?),
         Engine::Mssql => Box::new(weftcheck_mssql::MssqlSource::connect(ep)?),
+        Engine::Mongodb => Box::new(weftcheck_mongodb::MongoSource::connect(ep)?),
     })
 }
 
@@ -24,6 +25,7 @@ pub fn open_destination(ep: &Endpoint) -> Result<BoxDestination> {
         Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlDestination::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteDestination::open(ep)?),
         Engine::Mssql => Box::new(weftcheck_mssql::MssqlDestination::connect(ep)?),
+        Engine::Mongodb => Box::new(weftcheck_mongodb::MongoDestination::connect(ep)?),
     })
 }
 
