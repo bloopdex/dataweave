@@ -320,6 +320,7 @@ fn tls_never_falls_back_to_plaintext() {
         ) == 1;
         match MysqlSource::connect(&spec.source) {
             Ok(mut s) if has_tls => {
+                eprintln!("{}: TLS available, checking require and verify-full", my.flavor.name());
                 // TiDB has no status tables to read the cipher from; the verify-full refusal below shows the handshake.
                 if my.flavor == Flavor::Tidb {
                     spec.source.tls = TlsMode::VerifyFull;
@@ -348,7 +349,13 @@ fn tls_never_falls_back_to_plaintext() {
                 assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message);
             }
             Ok(_) => panic!("{}: tls = require connected to a server without TLS", my.flavor.name()),
-            Err(e) if !has_tls => assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message),
+            Err(e) if !has_tls => {
+                eprintln!(
+                    "{}: no TLS on this server, checking that require refuses",
+                    my.flavor.name()
+                );
+                assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message)
+            }
             Err(e) => panic!("{}: {}", my.flavor.name(), e.message),
         }
     }
