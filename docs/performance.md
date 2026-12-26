@@ -38,6 +38,42 @@ across five runs (two batch sizes, two write paths).
 `batch_size` 20,000 instead of 5,000 changed nothing (15.3 s vs 15.3 s with the COPY path below), so per-batch overhead
 (transactions, ledger rows) is not significant.
 
+## MySQL and MariaDB (2.0, 2026-12-26)
+
+Reproduce with:
+
+```
+WEFTCHECK_MYSQL_BIN=<mysql bin> WEFTCHECK_MARIADB_BIN=<mariadb bin> WEFTCHECK_BENCH_ROWS=1000000 \
+  cargo test --release -p weftcheck-mysql --test bench -- --ignored --nocapture
+```
+
+`[FACT]` Setup:
+- the same machine as the PostgreSQL baseline;
+- local MySQL 8.4.13 and MariaDB 11.8.10 test servers (`weftcheck-testkit`), on loopback with default durability;
+- the same table shape: `BIGINT` PK, `VARCHAR`, nullable `VARCHAR`, `DECIMAL(14,2)`, `DATETIME(6)`, `INT`, `JSON`;
+- 1,000,000 rows, `lower()` on one column, `batch_size` 5,000.
+
+The floor here is the server copying the table to itself (`INSERT … SELECT`). That is not comparable to the
+PostgreSQL floor, which pipes COPY data through the client.
+
+| Engine | Server-side copy | `weftcheck run` | `weftcheck verify` | Verify ÷ run |
+|---|---|---|---|---|
+| MySQL 8.4 | 6.60 s | 13.62 s (73k rows/s) | 6.40 s (156k rows/s) | **0.47×** |
+| MariaDB 11.8 | 2.56 s | 7.04 s (142k rows/s) | 6.04 s (166k rows/s) | **0.86×** |
+
+`[FACT]` **E5 holds on both:** verification costs less than the ≤ 2× bound. A 200,000-row run gave the same ratios
+(0.47× and 0.80×).
+
+## Server and dashboard (2.0)
+
+`[FACT]` A job in `weftcheck-server` calls the same `run::run` and `verify::verify` as the CLI, on a blocking
+thread. A job's copy and verification therefore cost what the CLI's do. The server adds:
+- one SQLite insert per engine event, a few per batch;
+- the SSE stream, which reads new events once a second for each open job page.
+
+No throughput claim is made for the HTTP API. Its state is one SQLite connection, and it is sized for one team's
+dashboard (docs/limitations.md).
+
 ## Evaluated and not adopted
 
 `[FACT]` **COPY FROM STDIN for batch writes** brought the run from 18.4 s to 15.3 s (−17%), with all tests passing.
