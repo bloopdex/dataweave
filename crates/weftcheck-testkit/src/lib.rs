@@ -78,7 +78,7 @@ impl PgCluster {
         Some(cluster)
     }
 
-    fn data_dir(&self) -> PathBuf {
+    pub fn data_dir(&self) -> PathBuf {
         self.dir.path().join("data")
     }
 

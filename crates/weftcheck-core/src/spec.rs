@@ -55,6 +55,8 @@ pub struct Endpoint {
     pub schema: String,
     pub ledger_schema: String,
     pub tls: TlsMode,
+    /// PEM file of CA certificates trusted for `verify-full`, in addition to the system store.
+    pub ca_file: Option<PathBuf>,
 }
 
 impl Endpoint {
@@ -140,7 +142,10 @@ impl Spec {
 }
 
 pub fn line_col(text: &str, offset: usize) -> (usize, usize) {
-    let offset = offset.min(text.len());
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
     let before = &text[..offset];
     let line = before.matches('\n').count() + 1;
     let col = before.rsplit('\n').next().map(|l| l.chars().count()).unwrap_or(0) + 1;
@@ -173,6 +178,7 @@ struct RawEndpoint {
     schema: Option<Spanned<String>>,
     ledger_schema: Option<Spanned<String>>,
     tls: Option<Spanned<String>>,
+    ca_file: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -480,6 +486,7 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         Engine::Sqlite => {
             if r.url.is_some()
                 || r.tls.is_some()
+                || r.ca_file.is_some()
                 || r.schema.is_some()
                 || r.ledger_schema.is_some()
                 || r.password_env.is_some()
@@ -522,6 +529,22 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         (None, Location::Postgres(_)) => TlsMode::VerifyFull,
         (None, Location::SqliteFile(_)) => TlsMode::Disable,
     };
+    let ca_file = r.ca_file.as_ref().map(|c| {
+        if tls != TlsMode::VerifyFull {
+            cx.err(
+                "E014",
+                c.span().start,
+                "ca_file is used only with tls = \"verify-full\"",
+                None,
+            );
+        }
+        let pb = PathBuf::from(c.get_ref());
+        if pb.is_relative() {
+            base.map(|b| b.join(&pb)).unwrap_or(pb)
+        } else {
+            pb
+        }
+    });
     Some(Endpoint {
         engine,
         location,
@@ -529,6 +552,7 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         schema,
         ledger_schema,
         tls,
+        ca_file,
     })
 }
 

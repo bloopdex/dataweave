@@ -211,7 +211,8 @@ fn parse_offset(s: &str) -> Option<i64> {
 
 fn split_date_time(s: &str) -> Option<(&str, &str)> {
     // The date may start with '-', so search for the separator after the first character.
-    let idx = s[1..].find([' ', 'T'])? + 1;
+    let first = s.chars().next()?.len_utf8();
+    let idx = s[first..].find([' ', 'T'])? + first;
     Some((&s[..idx], &s[idx + 1..]))
 }
 

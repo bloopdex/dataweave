@@ -6,6 +6,7 @@
 mod catalog;
 mod destination;
 mod source;
+mod tls;
 
 pub use destination::PgDestination;
 pub use source::PgSource;
@@ -37,22 +38,14 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
             std::env::var(var).map_err(|_| Error::precondition(format!("environment variable {var} is not set")))?;
         cfg.password(pw);
     }
-    match ep.tls {
-        TlsMode::Disable => {
-            cfg.ssl_mode(SslMode::Disable);
-        }
-        // shortcut: TLS is not wired in the MVP; refusing is the safe failure. Phase 6 adds rustls with verify-full.
+    let mut client = match ep.tls {
+        TlsMode::Disable => cfg.ssl_mode(SslMode::Disable).connect(NoTls),
         TlsMode::Require | TlsMode::VerifyFull => {
-            return Err(Error::precondition(format!(
-                "{}: TLS connections are not supported by this build yet",
-                ep.describe()
-            ))
-            .with_hint(
-                "for a local database use a loopback host, or set tls = \"disable\" only on a trusted network",
-            ));
+            let tls = tokio_postgres_rustls::MakeRustlsConnect::new(tls::client_config(ep)?);
+            cfg.ssl_mode(SslMode::Require).connect(tls)
         }
     }
-    let mut client = cfg.connect(NoTls).map_err(|e| pg_error(e, &ep.describe()))?;
+    .map_err(|e| pg_error(e, &ep.describe()))?;
     let mut setup = SESSION.to_string();
     if read_only {
         setup.push_str("; SET default_transaction_read_only = on");
@@ -83,10 +76,14 @@ fn pg_error(e: postgres::Error, context: &str) -> Error {
             _ => e,
         };
     }
-    if e.is_closed() || std::error::Error::source(&e).is_some_and(|s| s.is::<std::io::Error>()) {
-        return Error::connection(format!("{context}: connection lost: {e}"));
+    // The driver's Display omits the cause (e.g. which certificate check failed); append the source chain.
+    let mut msg = e.to_string();
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        msg.push_str(&format!(": {c}"));
+        cause = c.source();
     }
-    Error::connection(format!("{context}: {e}"))
+    Error::connection(format!("{context}: {msg}"))
 }
 
 pub(crate) fn ident(s: &str) -> String {
