@@ -40,23 +40,32 @@ enum Side {
 #[derive(Subcommand)]
 enum Command {
     /// Parse and type-check a specification against both live schemas.
-    Check { spec: PathBuf },
+    Check {
+        /// The specification file (TOML).
+        spec: PathBuf,
+    },
     /// Show what a run would do: targets in order, conversions, checks, relationships.
     Plan {
+        /// The specification file (TOML).
         spec: PathBuf,
+        /// Print the plan as JSON (format weftcheck.plan/v1).
         #[arg(long)]
         json: bool,
     },
     /// Show one side's schema as Weftcheck models it.
     Discover {
+        /// The specification file (TOML).
         spec: PathBuf,
+        /// Which database to describe.
         #[arg(long, value_enum)]
         side: Side,
+        /// Print the schema as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Copy (or resume copying), then verify.
     Run {
+        /// The specification file (TOML).
         spec: PathBuf,
         /// Copy only; verify later with `weftcheck verify`.
         #[arg(long)]
@@ -64,29 +73,37 @@ enum Command {
         /// Write the verification report (JSON) to this file.
         #[arg(long)]
         report: Option<PathBuf>,
+        /// Print the run summary (with --no-verify) or the verification report as JSON on stdout.
         #[arg(long)]
         json: bool,
     },
     /// Verify that the destination equals the specification applied to the source.
     Verify {
+        /// The specification file (TOML).
         spec: PathBuf,
         /// A run id from `weftcheck history`; default: the latest run of this specification.
         #[arg(long)]
         run: Option<String>,
+        /// Write the verification report (JSON) to this file.
         #[arg(long)]
         report: Option<PathBuf>,
+        /// Print the verification report as JSON on stdout.
         #[arg(long)]
         json: bool,
     },
     /// List runs recorded in the destination's ledger.
     History {
+        /// The specification file (TOML).
         spec: PathBuf,
+        /// Print the runs as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Give up an incomplete run so a new one can start (data already written stays; nothing is deleted).
     Abandon {
+        /// The specification file (TOML).
         spec: PathBuf,
+        /// The incomplete run to abandon, from `weftcheck history`.
         #[arg(long)]
         run: String,
     },

@@ -461,6 +461,10 @@ fn a_changed_spec_does_not_resume_an_incomplete_run() {
     let e = run::run(&changed, &plan2, &mut src, &mut dst, &mut NullSink).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Precondition);
     assert!(e.message.contains("different specification"), "{e}");
+    assert!(
+        e.message.contains("- email = \"lower(trim(email))\"") && e.message.contains("+ email = \"trim(email)\""),
+        "{e}"
+    );
 }
 
 #[test]
@@ -476,4 +480,39 @@ fn pages_read_nulls_as_nulls() {
         1,
         "row 3 is all NULL except its key"
     );
+}
+
+#[test]
+fn rounding_by_a_lower_precision_timestamp_column_is_reported_by_verification() {
+    // Known limit (docs/limitations.md): timestamp(p) precision is not modelled, so PostgreSQL rounds on write.
+    // The safety net is verification, which must report the rounded rows as changed.
+    let Some(pg) = PgCluster::start() else { return };
+    pg.create_database("src");
+    pg.create_database("dst");
+    pg.exec(
+        "src",
+        "CREATE TABLE ev (id int PRIMARY KEY, at timestamp NOT NULL);
+         INSERT INTO ev VALUES (1, '2024-01-01 10:00:00'), (2, '2024-01-01 10:00:00.123456')",
+    );
+    pg.exec("dst", "CREATE TABLE ev (id int PRIMARY KEY, at timestamp(3) NOT NULL)");
+    let text = format!(
+        "version = 1\n[source]\nengine = \"postgres\"\nurl = \"{}\"\n[destination]\nengine = \"postgres\"\nurl = \"{}\"\n\
+         [[target]]\ntable = \"ev\"\nfrom = \"ev\"\n[target.columns]\nid = \"id\"\nat = \"at\"\n",
+        pg.url("src"),
+        pg.url("dst")
+    );
+    let env = Env {
+        spec: spec::parse(&text, None).unwrap(),
+        pg,
+    };
+    let (mut src, mut dst, s, d) = connect(&env);
+    let plan = compile(&env, &s, &d);
+    run::run(&env.spec, &plan, &mut src, &mut dst, &mut NullSink).expect("run");
+    drop((src, dst));
+    let (status, rep) = verify_now(&env);
+    assert_eq!(status, Status::Failed, "{rep:#}");
+    let changed = &target(&rep, "ev")["discrepancies"]["changed"];
+    assert_eq!(changed.as_array().unwrap().len(), 1, "{rep:#}");
+    assert_eq!(changed[0]["source_key"], serde_json::json!(["2"]));
+    assert_eq!(changed[0]["columns"], serde_json::json!(["at"]));
 }

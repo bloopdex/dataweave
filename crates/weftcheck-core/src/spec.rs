@@ -645,6 +645,41 @@ email = "lower(email)"
     }
 
     #[test]
+    fn never_panics_on_mutated_specs() {
+        // Seeded mutation harness: character edits (including multi-byte ones) of a valid spec. Every diagnostic
+        // must point inside the file.
+        let alphabet = ['[', ']', '"', '=', '\n', '\'', '.', 'é', 'ß', 'a', '1', ' ', '#', '('];
+        let mut state: u64 = 0xD1B5_4A32_D192_ED03;
+        for _ in 0..5_000 {
+            let mut chars: Vec<char> = MINIMAL.chars().collect();
+            for _ in 0..(1 + state % 6) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let at = (state as usize >> 3) % (chars.len() + 1);
+                let ch = alphabet[(state as usize >> 20) % alphabet.len()];
+                match (state >> 40) % 3 {
+                    0 if at < chars.len() => chars[at] = ch,
+                    1 => chars.insert(at, ch),
+                    _ if at < chars.len() => {
+                        chars.remove(at);
+                    }
+                    _ => {}
+                }
+            }
+            let text: String = chars.into_iter().collect();
+            if let Err(e) = parse(&text, None) {
+                let lines = text.lines().count().max(1);
+                for d in &e.diagnostics {
+                    if let Some((l, c)) = d.location {
+                        assert!(l >= 1 && l <= lines + 1 && c >= 1, "{d:?} outside the file:\n{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn passwords_in_urls_are_refused_and_never_echoed() {
         let text = MINIMAL.replace("reader@", "reader:hunter2@");
         let e = parse(&text, None).unwrap_err();

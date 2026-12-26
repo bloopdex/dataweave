@@ -114,11 +114,14 @@ fn open_run(spec: &Spec, plan: &Plan, src: &mut dyn Source, dst: &mut dyn Destin
             } else {
                 "schema (plan)"
             };
-            return Err(Error::precondition(format!(
+            let mut msg = format!(
                 "run {} is incomplete and was started with a different {what}",
                 last.run_id
-            ))
-            .with_hint(format!(
+            );
+            if last.spec_hash != spec.hash {
+                msg.push_str(&changed_lines(&last.spec_text, &spec.text));
+            }
+            return Err(Error::precondition(msg).with_hint(format!(
                 "restore the original, or give it up with `weftcheck abandon --run {}`",
                 last.run_id
             )));
@@ -278,4 +281,34 @@ fn copy_target(
             .field("rows_written", report.written),
     );
     Ok(report)
+}
+
+/// The lines only in `old` (`-`) and only in `new` (`+`), in file order, at most 20 of each: enough to see what
+/// changed without a diff algorithm. The spec holds no secrets (a URL with a password is refused).
+fn changed_lines(old: &str, new: &str) -> String {
+    let only = |a: &str, b: &str, sign: char| -> Vec<String> {
+        let b: std::collections::HashSet<&str> = b.lines().map(str::trim_end).collect();
+        a.lines()
+            .map(str::trim_end)
+            .filter(|l| !l.is_empty() && !b.contains(l))
+            .take(20)
+            .map(|l| format!("\n  {sign} {l}"))
+            .collect()
+    };
+    let lines = [only(old, new, '-'), only(new, old, '+')].concat();
+    if lines.is_empty() {
+        "; only blank lines or whitespace at line ends changed".into()
+    } else {
+        format!("; changed lines:{}", lines.concat())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn changed_lines_shows_removed_and_added_lines() {
+        let d = super::changed_lines("a = 1\nb = 2\nc = 3\n", "a = 1\nb = 5\nc = 3\nd = 4\n");
+        assert_eq!(d, "; changed lines:\n  - b = 2\n  + b = 5\n  + d = 4");
+        assert!(super::changed_lines("a\n", "a  \n\n").contains("only blank lines"));
+    }
 }

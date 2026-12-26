@@ -296,3 +296,65 @@ fn a_process_crash_at_every_failpoint_resumes_exactly() {
     assert_eq!(pg.scalar_i64("dst", "SELECT count(*) FROM accounts"), 1200);
     assert_eq!(pg.scalar_i64("dst", "SELECT count(*) FROM notes"), 2500);
 }
+
+#[test]
+fn password_authentication_with_a_select_only_source_role_never_leaks_the_password() {
+    // The test cluster trusts local connections; this role is required to authenticate with SCRAM, so the password
+    // really travels and every place it could leak to is checked.
+    let Some(pg) = setup() else { return };
+    pg.exec(
+        "src",
+        &format!("CREATE ROLE weft_reader LOGIN PASSWORD '{SECRET}'; GRANT SELECT ON accounts, notes TO weft_reader"),
+    );
+    let hba = pg.data_dir().join("pg_hba.conf");
+    let rules = std::fs::read_to_string(&hba).unwrap();
+    std::fs::write(
+        &hba,
+        format!("host all weft_reader 127.0.0.1/32 scram-sha-256\n{rules}"),
+    )
+    .unwrap();
+    pg.exec("postgres", "SELECT pg_reload_conf()");
+
+    let dir = tempfile::tempdir().unwrap();
+    let body = pg_spec(&pg, 500, "").replacen("postgres://postgres@", "postgres://weft_reader@", 1);
+    assert!(body.contains("weft_reader@") && body.contains("WEFT_SRC_PW"));
+    let spec = write(dir.path(), "spec.toml", &body);
+    let s = spec.to_str().unwrap();
+    let report = dir.path().join("report.json");
+
+    let wrong = "Wrong-Sentinel-11b2";
+    let o = weft(&["check", s], &[("WEFT_SRC_PW", wrong)]);
+    assert_eq!(code(&o), 3, "{}", text(&o));
+    assert!(text(&o).contains("password authentication failed"), "{}", text(&o));
+    let mut outputs = vec![text(&o)];
+
+    let mut c = Command::new(bin());
+    let o = c.args(["check", s]).env_remove("WEFT_SRC_PW").output().unwrap();
+    assert_eq!(code(&o), 2, "{}", text(&o));
+    assert!(text(&o).contains("WEFT_SRC_PW is not set"), "{}", text(&o));
+
+    // A SELECT-only role is enough for the source side of a full run.
+    let o = weft(&["--log", "json", "run", s, "--report", report.to_str().unwrap()], &[]);
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    outputs.push(text(&o));
+    outputs.push(std::fs::read_to_string(&report).unwrap());
+    let o = weft(&["history", s, "--json"], &[]);
+    outputs.push(text(&o));
+    let ledger: String = pg
+        .client("dst")
+        .query_one(
+            "SELECT string_agg(t, '') FROM (SELECT r::text AS t FROM weftcheck.runs r UNION ALL SELECT e::text FROM weftcheck.run_events e \
+             UNION ALL SELECT b::text FROM weftcheck.batches b UNION ALL SELECT v::text FROM weftcheck.verifications v) x",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    outputs.push(ledger);
+    outputs.push(pg.log());
+    for out in &outputs {
+        assert!(
+            !out.contains(SECRET) && !out.contains(wrong),
+            "a password leaked into:\n{out}"
+        );
+    }
+}
