@@ -63,7 +63,7 @@ unless a row says otherwise.
 | `PUT /connections/{id}` | operator | Same body; `password` absent keeps it, `clear_password: true` removes it |
 | `DELETE /connections/{id}` | operator | `{confirm: name}`; refused while a migration uses it |
 | `POST /connections/{id}/test` | operator | `{role: "source" \| "destination"}`: `{ok, tables, elapsed_ms, error?}` |
-| `GET /connections/{id}/schema` | operator | The schema as Weftcheck models it (read-only session) |
+| `GET /connections/{id}/schema?q=&offset=&limit=` | operator | The schema as Weftcheck models it, read through a read-only session: names, types, keys, uniques, foreign keys and defaults, never values. Tables whose name contains `q` (case-insensitive), `limit` 1–200 (default 50) from `offset`, with `engine`, `total` and `matched` counts |
 
 ### Migrations
 
@@ -111,6 +111,8 @@ unless a row says otherwise.
 | `GET /connectors` | none | Engines with their declared capabilities, the evaluated candidates and the tested matrix (same as `weftcheck connectors --json`, format `weftcheck.connectors/v1`) |
 | `GET /connectors/{source}/{destination}` | none | What a path keeps and loses: status or refusal (E003), evidence, notes, guarantees (`kept`, `limited`, `lost`), configuration, privileges, limitations and tested alternatives. Same as `weftcheck connectors SOURCE DEST --json`, format `weftcheck.advice/v1`; 404 for an unknown engine |
 | `POST /advisor/check` | operator | `{source_id, destination_id}`: reads both saved connections through read-only sessions, drafts a same-name mapping, and compiles it. Returns `advice`, `draft` (`body`, `matched`, unmatched tables, `skipped_columns`), and `plan` or `diagnostics`. Writes nothing to either database |
+| `GET /functions` | none | The expression functions (`all`) and those taking one argument (`one_argument`), from the core |
+| `POST /mapping/target` | operator | `{body, table, from, columns: [{name, column?, function?, expression?}], ignore?}`: writes one `[[target]]` block (names quoted as the spec requires) and puts it in place of that table's block, or after the others. Returns `{body, block}`. Text only: nothing connects and nothing is saved |
 | `GET /audit` | admin | The audit log, paginated |
 | `GET /settings` | admin | Effective settings and transport; HTTPS is reported only as far as the server knows it |
 | `GET /backup` | admin | Connections without passwords, migrations and schedules |

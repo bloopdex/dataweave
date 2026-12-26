@@ -16,6 +16,59 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/connectors/{source}/{destination}", get(advice))
         .route("/advisor/check", post(check))
+        .route("/functions", get(functions))
+        .route("/mapping/target", post(mapping_target))
+}
+
+/// The expression functions (spec-language §3.4), and those the mapper can apply to one column.
+async fn functions() -> Json<J> {
+    use weftcheck_core::expr::check::{FUNCTIONS, ONE_ARGUMENT};
+    Json(json!({ "all": FUNCTIONS, "one_argument": ONE_ARGUMENT }))
+}
+
+#[derive(Deserialize)]
+struct MappedColumn {
+    name: String,
+    column: Option<String>,
+    function: Option<String>,
+    expression: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TargetReq {
+    body: String,
+    table: String,
+    from: String,
+    columns: Vec<MappedColumn>,
+    #[serde(default)]
+    ignore: Vec<String>,
+}
+
+/// Writes the mapper's choices as a `[[target]]` block and puts it into the body in place of the table's block
+/// (or after the last one). Text only: nothing connects; the Studio's validate and plan judge the result.
+async fn mapping_target(a: Auth, Body(r): Body<TargetReq>) -> ApiResult<Json<J>> {
+    a.require(Role::Operator)?;
+    specs::check_body(&r.body).map_err(ApiError::bad_request)?;
+    let mut columns = Vec::new();
+    for c in r.columns {
+        let src = match (c.expression, c.function, c.column) {
+            (Some(e), _, _) => draft::ColumnSource::Expression(e),
+            (None, Some(function), Some(column)) => draft::ColumnSource::Apply { function, column },
+            (None, None, Some(column)) => draft::ColumnSource::Column(column),
+            _ => {
+                return Err(ApiError::bad_request(format!(
+                    "{}: choose a source column or write an expression",
+                    c.name
+                )));
+            }
+        };
+        let e = draft::expression(&src).map_err(|e| ApiError::bad_request(format!("{}: {e}", c.name)))?;
+        columns.push((c.name, e));
+    }
+    let block = draft::target_block(&r.table, &r.from, &columns, &r.ignore);
+    let body = draft::replace_target(&r.body, &r.table, &block);
+    specs::check_body(&body).map_err(ApiError::bad_request)?;
+    Ok(Json(json!({ "body": body, "block": block })))
 }
 
 fn engine(name: &str) -> ApiResult<Engine> {

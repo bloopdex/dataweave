@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, EyeOff, Loader2, Play, Save, Table2 } from
 import { ApiError, get, post, put, type Cell, type Diagnostic, type Migration, type PlanDoc, type Preview } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { Card, Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
+import { ColumnMapper } from "../components/ColumnMapper";
 
 interface Validation {
   valid: boolean;
@@ -70,7 +71,7 @@ export function Studio() {
       setBody(null);
     },
   });
-  const plan = useMutation({ mutationFn: () => post<PlanDoc>(`/migrations/${id}/plan`, { body: text }) });
+  const plan = useMutation({ mutationFn: (b?: string) => post<PlanDoc>(`/migrations/${id}/plan`, { body: b ?? text }) });
   const preview = useMutation({ mutationFn: (t: string) => post<Preview>(`/migrations/${id}/preview`, { body: text, target: t || undefined, limit: 10 }) });
 
   const goToLine = (line: number) => {
@@ -326,6 +327,22 @@ export function Studio() {
           </Card>
         </div>
       </div>
+      {!readOnly && (
+        <Card title="Column mapper" className="mt-6">
+          <p className="mb-4 text-sm text-muted">
+            Choose a destination and a source table, then where each destination column's value comes from. The server writes the [[target]] block into the mapping above and the dry run checks it: required columns, types, conversions and lossy changes appear in the plan.
+          </p>
+          <ColumnMapper
+            sourceId={m.data.source.id}
+            destinationId={m.data.destination.id}
+            body={text}
+            onApply={(b) => {
+              setBody(b);
+              plan.mutate(b);
+            }}
+          />
+        </Card>
+      )}
     </>
   );
 }

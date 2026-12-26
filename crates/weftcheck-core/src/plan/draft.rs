@@ -60,12 +60,6 @@ fn column_ref(name: &str) -> Option<String> {
 }
 
 fn target(out: &mut String, dst: &Table, src: &Table, skipped: &mut Vec<String>) {
-    let _ = writeln!(
-        out,
-        "\n[[target]]\ntable = {}\nfrom = {}",
-        toml_string(&dst.name),
-        toml_string(&src.name)
-    );
     let mut used = Vec::new();
     let mut lines = Vec::new();
     for c in &dst.columns {
@@ -88,7 +82,7 @@ fn target(out: &mut String, dst: &Table, src: &Table, skipped: &mut Vec<String>)
         match column_ref(from) {
             Some(r) => {
                 used.push(from.to_string());
-                lines.push(format!("{} = {}", toml_key(&c.name), toml_string(&r)));
+                lines.push((c.name.clone(), r));
             }
             None => skipped.push(format!("{}.{from}", src.name)),
         }
@@ -97,15 +91,98 @@ fn target(out: &mut String, dst: &Table, src: &Table, skipped: &mut Vec<String>)
         .columns
         .iter()
         .filter(|c| !used.contains(&c.name))
-        .map(|c| toml_string(&c.name))
+        .map(|c| c.name.clone())
         .collect();
+    out.push('\n');
+    out.push_str(&target_block(&dst.name, &src.name, &lines, &ignore));
+}
+
+/// One `[[target]]` block: `destination column = expression` lines, and the source columns it does not read.
+pub fn target_block(table: &str, from: &str, columns: &[(String, String)], ignore: &[String]) -> String {
+    let mut out = format!(
+        "[[target]]\ntable = {}\nfrom = {}\n",
+        toml_string(table),
+        toml_string(from)
+    );
     if !ignore.is_empty() {
-        let _ = writeln!(out, "ignore = [{}]", ignore.join(", "));
+        let names: Vec<String> = ignore.iter().map(|n| toml_string(n)).collect();
+        let _ = writeln!(out, "ignore = [{}]", names.join(", "));
     }
-    let _ = writeln!(out, "[target.columns]");
-    for l in lines {
-        let _ = writeln!(out, "{l}");
+    out.push_str("[target.columns]\n");
+    for (name, expr) in columns {
+        let _ = writeln!(out, "{} = {}", toml_key(name), toml_string(expr));
     }
+    out
+}
+
+/// How the mapper fills one destination column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColumnSource {
+    /// A source column, unchanged.
+    Column(String),
+    /// A one-argument function of a source column (`expr::check::ONE_ARGUMENT`).
+    Apply { function: String, column: String },
+    /// An expression written by hand; the planner checks it like any other.
+    Expression(String),
+}
+
+/// The expression text for a column source, or why it cannot be written.
+pub fn expression(s: &ColumnSource) -> Result<String, String> {
+    let col = |c: &str| column_ref(c).ok_or_else(|| format!("the column name {c:?} cannot be written in a spec"));
+    match s {
+        ColumnSource::Column(c) => col(c),
+        ColumnSource::Apply { function, column } => {
+            if !crate::expr::check::ONE_ARGUMENT.contains(&function.as_str()) {
+                return Err(format!("{function:?} is not a one-argument function"));
+            }
+            Ok(format!("{function}({})", col(column)?))
+        }
+        ColumnSource::Expression(e) if e.trim().is_empty() => Err("the expression is empty".into()),
+        ColumnSource::Expression(e) => Ok(e.trim().to_string()),
+    }
+}
+
+/// The body with the `[[target]]` block for `table` replaced by `block`, or with `block` appended if there is none.
+/// A block runs from its `[[target]]` line to the next header that is not one of its own `[target.…]` tables.
+pub fn replace_target(body: &str, table: &str, block: &str) -> String {
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let header = |l: &str| {
+        let h: String = l.chars().filter(|c| !c.is_whitespace()).collect();
+        h.starts_with('[').then_some(h)
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        if header(lines[i]).as_deref() != Some("[[target]]") {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < lines.len() && header(lines[j]).is_none_or(|h| h.starts_with("[target.")) {
+            j += 1;
+        }
+        let named = lines[i..j].concat().parse::<toml::Table>().ok().and_then(|t| {
+            t.get("target")?
+                .as_array()?
+                .first()?
+                .get("table")?
+                .as_str()
+                .map(String::from)
+        });
+        if named.as_deref() == Some(table) {
+            let mut out = lines[..i].concat();
+            out.push_str(block);
+            if j < lines.len() {
+                out.push('\n');
+            }
+            out.push_str(&lines[j..].concat());
+            return out;
+        }
+        i = j;
+    }
+    let mut out = body.trim_end().to_string();
+    out.push_str("\n\n");
+    out.push_str(block);
+    out
 }
 
 pub fn draft(source: &Dataset, destination: &Dataset) -> Draft {
@@ -132,5 +209,64 @@ pub fn draft(source: &Dataset, destination: &Dataset) -> Draft {
         unmatched_destination,
         unmatched_source,
         skipped_columns,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BODY: &str = "version = 1\n\n[run]\nbatch_size = 10\n\n[[target]]\ntable = \"a\"\nfrom = \"a\"\n[target.columns]\nid = \"id\"\n\n# b's mapping\n[[target]]\ntable = 'b'\nfrom = \"b\"\n[ target.columns ]\nid = \"id\"\n\n[[invariant]]\nname = \"n\"\nsource = \"SELECT 1\"\ndestination = \"SELECT 1\"\n";
+
+    #[test]
+    fn expressions_quote_names_and_refuse_what_cannot_be_written() {
+        let e = |s| expression(&s);
+        assert_eq!(e(ColumnSource::Column("id".into())), Ok("id".into()));
+        assert_eq!(e(ColumnSource::Column("the value".into())), Ok("`the value`".into()));
+        assert_eq!(e(ColumnSource::Column("null".into())), Ok("`null`".into()));
+        assert!(e(ColumnSource::Column("a`b".into())).is_err());
+        let apply = |f: &str| {
+            e(ColumnSource::Apply {
+                function: f.into(),
+                column: "e mail".into(),
+            })
+        };
+        assert_eq!(apply("lower"), Ok("lower(`e mail`)".into()));
+        assert!(apply("substr").unwrap_err().contains("not a one-argument"));
+        assert!(e(ColumnSource::Expression("  ".into())).is_err());
+        assert_eq!(e(ColumnSource::Expression(" id + 1 ".into())), Ok("id + 1".into()));
+    }
+
+    #[test]
+    fn a_block_replaces_its_own_target_and_nothing_else() {
+        let block = target_block(
+            "b",
+            "src b",
+            &[("id".into(), "id".into()), ("total \"x\"".into(), "round(t, 2)".into())],
+            &["notes".into()],
+        );
+        assert_eq!(
+            block,
+            "[[target]]\ntable = \"b\"\nfrom = \"src b\"\nignore = [\"notes\"]\n[target.columns]\nid = \"id\"\n\"total \\\"x\\\"\" = \"round(t, 2)\"\n"
+        );
+        let out = replace_target(BODY, "b", &block);
+        let t: toml::Table = out.parse().unwrap_or_else(|e| panic!("{e}\n{out}"));
+        let targets = t["target"].as_array().unwrap();
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0]["columns"]["id"].as_str(), Some("id"), "a is untouched");
+        assert_eq!(targets[1]["from"].as_str(), Some("src b"));
+        assert_eq!(targets[1]["ignore"][0].as_str(), Some("notes"));
+        assert_eq!(t["invariant"].as_array().unwrap().len(), 1, "{out}");
+        assert_eq!(t["run"]["batch_size"].as_integer(), Some(10));
+        // The first block, and a target that does not exist yet (appended).
+        let out = replace_target(BODY, "a", &target_block("a", "z", &[], &[]));
+        assert!(
+            out.parse::<toml::Table>().unwrap()["target"][0]["from"].as_str() == Some("z"),
+            "{out}"
+        );
+        let out = replace_target(BODY, "c", &target_block("c", "c", &[], &[]));
+        let t: toml::Table = out.parse().unwrap();
+        assert_eq!(t["target"].as_array().unwrap().len(), 3);
+        assert!(out.ends_with("[target.columns]\n"));
     }
 }

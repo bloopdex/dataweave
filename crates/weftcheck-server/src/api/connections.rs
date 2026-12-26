@@ -1,7 +1,7 @@
 //! Connections: where a database is and how to reach it. Passwords are write-only: sealed on save, never
 //! returned (responses say only `has_password`), decrypted only in memory to open a database.
 
-use super::{ApiError, ApiResult, Auth, Body, Role, Shared, blocking, confirmed};
+use super::{ApiError, ApiResult, Auth, Body, Q, Role, Shared, blocking, confirmed};
 use crate::specs::{self, BuildError, ConnectionFields, StoredConnection};
 use crate::store::{self, Audit, audit, iso};
 use axum::extract::{Path, State};
@@ -253,13 +253,41 @@ async fn test(State(s): State<Shared>, a: Auth, Path(id): Path<i64>, Body(r): Bo
     Ok(Json(body))
 }
 
-/// The schema as Weftcheck models it, read through a read-only session.
-async fn schema(State(s): State<Shared>, a: Auth, Path(id): Path<i64>) -> ApiResult<Json<J>> {
+#[derive(Deserialize, Default)]
+struct SchemaQ {
+    /// Case-insensitive part of a table name.
+    q: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+/// The schema as Weftcheck models it, read through a read-only session: metadata only, never values. Tables are
+/// filtered by `q` and returned a page at a time (`limit` 1–200, default 50), with `total` and `matched` counts.
+async fn schema(State(s): State<Shared>, a: Auth, Path(id): Path<i64>, Q(p): Q<SchemaQ>) -> ApiResult<Json<J>> {
     a.require(Role::Operator)?;
     let c = load(&s, id)?;
     let ep = specs::endpoint(&s.vault, &s.settings.data_dir, &c)?;
-    let d =
+    // shortcut: discovery reads the whole catalog for every page; cache it if schemas of many thousands of tables
+    // make paging slow.
+    let mut d =
         blocking(move || weftcheck_connectors::probe(&ep, weftcheck_connectors::Role::Source).map_err(ApiError::core))
             .await?;
-    Ok(Json(weftcheck_core::json::dataset(&d)))
+    let total = d.tables.len();
+    let q = p.q.unwrap_or_default().to_lowercase();
+    let (offset, limit) = (p.offset.unwrap_or(0), p.limit.unwrap_or(50).clamp(1, 200));
+    let matched: Vec<String> = d
+        .tables
+        .keys()
+        .filter(|n| n.to_lowercase().contains(&q))
+        .cloned()
+        .collect();
+    let page: std::collections::BTreeSet<&String> = matched.iter().skip(offset).take(limit).collect();
+    d.tables.retain(|n, _| page.contains(n));
+    let mut out = weftcheck_core::json::dataset(&d);
+    out["engine"] = json!(d.engine.to_string());
+    out["total"] = json!(total);
+    out["matched"] = json!(matched.len());
+    out["offset"] = json!(offset);
+    out["limit"] = json!(limit);
+    Ok(Json(out))
 }
