@@ -352,3 +352,223 @@ fn sqlite_destination_must_be_strict() {
     );
     assert!(has(&errors(&text, &source(), &dst), "E119", "STRICT"));
 }
+
+/// Evidence E2: every compiler diagnostic is reachable from a realistic mistake, names the problem, and points at the
+/// spec line that causes it. The corpus must cover every code the compiler can emit (checked against its source).
+#[test]
+fn diagnostics_corpus_covers_every_code() {
+    type Case = (&'static str, &'static str, Box<dyn Fn() -> (String, Dataset, Dataset)>);
+    let s = |text: String| (text, source(), dest());
+    let cases: Vec<Case> = vec![
+        (
+            "E101",
+            "did you mean \"users\"",
+            Box::new(move || s(SPEC.replace("from = \"users\"", "from = \"user\""))),
+        ),
+        (
+            "E102",
+            "did you mean \"customers\"",
+            Box::new(move || s(SPEC.replace("table = \"customers\"", "table = \"customer\""))),
+        ),
+        (
+            "E103",
+            "bogus",
+            Box::new(move || s(SPEC.replace("total = \"total\"", "total = \"total\"\nbogus = \"id\""))),
+        ),
+        (
+            "E104",
+            "",
+            Box::new(move || s(SPEC.replace("email = \"lower(trim(email))\"", "email = \"lower(trim(email)\""))),
+        ),
+        (
+            "E105",
+            "only on source key",
+            Box::new(move || s(SPEC.replace("id = \"uuid('00000000", "id = \"uuid(email || '00000000"))),
+        ),
+        (
+            "E106",
+            "round(x, 2)",
+            Box::new(move || s(SPEC.replace("total = \"total\"", "total = \"total * 1.5\""))),
+        ),
+        (
+            "E107",
+            "source_key",
+            Box::new(move || {
+                let mut src = source();
+                src.tables.get_mut("users").unwrap().primary_key.clear();
+                (SPEC.into(), src, dest())
+            }),
+        ),
+        (
+            "E108",
+            "primary key",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.tables.get_mut("customers").unwrap().primary_key.clear();
+                (SPEC.into(), source(), dst)
+            }),
+        ),
+        (
+            "E109",
+            "users.password_hash",
+            Box::new(move || s(SPEC.replace("ignore = [\"password_hash\"]\n", ""))),
+        ),
+        (
+            "E110",
+            "customers.name",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.tables.get_mut("customers").unwrap().columns[3].nullable = false;
+                (SPEC.replace("name = \"name\"\n", ""), source(), dst)
+            }),
+        ),
+        (
+            "E111",
+            "generated",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.tables.get_mut("customers").unwrap().columns[3].generated = true;
+                (SPEC.into(), source(), dst)
+            }),
+        ),
+        (
+            "E112",
+            "ref('customers', user_id)",
+            Box::new(move || s(SPEC.replace("customer_id = \"ref('customers', user_id)\"\n", ""))),
+        ),
+        (
+            "E113",
+            "cycle",
+            Box::new(move || {
+                let mut src = source();
+                let users = src.tables.get_mut("users").unwrap();
+                users.columns.push(col("referrer", int(32), true));
+                users.foreign_keys.push(ForeignKey {
+                    name: "ref_fk".into(),
+                    columns: vec!["referrer".into()],
+                    parent_table: "users".into(),
+                    parent_columns: vec!["id".into()],
+                });
+                let mut dst = dest();
+                dst.tables
+                    .get_mut("customers")
+                    .unwrap()
+                    .columns
+                    .push(col("referrer", CanonicalType::Uuid, true));
+                (
+                    SPEC.replace(
+                        "name = \"name\"",
+                        "name = \"name\"\nreferrer = \"ref('customers', referrer)\"",
+                    ),
+                    src,
+                    dst,
+                )
+            }),
+        ),
+        (
+            "E114",
+            "nope",
+            Box::new(move || s(SPEC.replace("ignore = [\"password_hash\"]", "ignore = [\"password_hash\", \"nope\"]"))),
+        ),
+        (
+            "E115",
+            "orders_usr_fk",
+            Box::new(move || {
+                s(SPEC.replace(
+                    "from = \"orders\"\n",
+                    "from = \"orders\"\ndrop_relationships = [\"orders_usr_fk\"]\n",
+                ))
+            }),
+        ),
+        (
+            "E116",
+            "Bool",
+            Box::new(move || s(SPEC.replace("filter = \"deleted_at is null\"", "filter = \"id + 1\""))),
+        ),
+        (
+            "E119",
+            "STRICT",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.engine = Engine::Sqlite;
+                dst.tables.get_mut("orders").unwrap().strict = false;
+                let text = SPEC.replace(
+                    "engine = \"postgres\"\nurl = \"postgres://writer@127.0.0.1:5432/shop_v2\"",
+                    "engine = \"sqlite\"\npath = \"x.db\"",
+                );
+                (text, source(), dst)
+            }),
+        ),
+        (
+            "W101",
+            "regions",
+            Box::new(move || {
+                let mut src = source();
+                let users = src.tables.get_mut("users").unwrap();
+                users.columns.push(col("region_id", int(32), true));
+                users.foreign_keys.push(ForeignKey {
+                    name: "users_region_fk".into(),
+                    columns: vec!["region_id".into()],
+                    parent_table: "regions".into(),
+                    parent_columns: vec!["id".into()],
+                });
+                (
+                    SPEC.replace(
+                        "ignore = [\"password_hash\"]",
+                        "ignore = [\"password_hash\", \"region_id\"]",
+                    ),
+                    src,
+                    dest(),
+                )
+            }),
+        ),
+        (
+            "W102",
+            "does not advance",
+            Box::new(move || {
+                let mut dst = dest();
+                dst.tables.get_mut("customers").unwrap().columns[1].identity = Some(crate::model::Identity::ByDefault);
+                (SPEC.into(), source(), dst)
+            }),
+        ),
+    ];
+
+    for (code, needle, make) in &cases {
+        let (text, src, dst) = make();
+        let diags = match compile_text(&text, &src, &dst) {
+            Ok(plan) => plan.warnings,
+            Err(e) => e.diagnostics,
+        };
+        let d = diags
+            .iter()
+            .find(|d| d.code == *code)
+            .unwrap_or_else(|| panic!("{code} not reported: {diags:#?}"));
+        assert!(
+            has(&diags, code, needle),
+            "{code}: {needle:?} not in message or hint: {d:#?}"
+        );
+        let (line, col) = d.location.unwrap_or_else(|| panic!("{code} has no location"));
+        assert!(
+            line >= 1 && col >= 1 && line <= text.lines().count(),
+            "{code}: {line}:{col}"
+        );
+        // The location points into the target the mistake is in, not at the top of the file.
+        assert!(line > 8, "{code} points at the header: {line}:{col}");
+    }
+
+    // Completeness: every code literal the compiler emits has a corpus case.
+    let src = include_str!("mod.rs");
+    let mut emitted: Vec<&str> = src
+        .match_indices('"')
+        .filter_map(|(i, _)| src.get(i + 1..i + 5))
+        .filter(|c| {
+            c.len() == 4 && (c.starts_with('E') || c.starts_with('W')) && c[1..].bytes().all(|b| b.is_ascii_digit())
+        })
+        .collect();
+    emitted.sort();
+    emitted.dedup();
+    let covered: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let missing: Vec<&&str> = emitted.iter().filter(|c| !covered.contains(c)).collect();
+    assert!(missing.is_empty(), "codes without a corpus case: {missing:?}");
+    assert!(emitted.len() >= 19, "scan found too few codes: {emitted:?}");
+}
