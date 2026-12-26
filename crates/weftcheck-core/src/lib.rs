@@ -5,6 +5,7 @@ pub mod error;
 pub mod events;
 pub mod expr;
 pub mod model;
+pub mod plan;
 
 pub use error::{Diagnostic, Error, ErrorKind, Result, Severity};
 
