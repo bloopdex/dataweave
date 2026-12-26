@@ -237,7 +237,24 @@ fn rand_u32() -> u32 {
 impl Drop for MyServer {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            // MySQL 8 on Windows runs mysqld as a monitor that spawns the real server: killing the monitor would
+            // orphan the server. Shut down cleanly, then kill the whole tree if it is still there.
+            if let Ok(mut c) = mysql::Conn::new(self.root_opts(None)) {
+                let _ = c.query_drop("SHUTDOWN");
+            }
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if matches!(child.try_wait(), Ok(None)) {
+                #[cfg(windows)]
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &child.id().to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                let _ = child.kill();
+            }
             let _ = child.wait();
         } else if let Ok(mut c) = mysql::Conn::new(self.root_opts(None)) {
             for db in self.created.borrow().iter() {

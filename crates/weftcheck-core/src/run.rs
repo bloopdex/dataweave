@@ -303,6 +303,21 @@ fn changed_lines(old: &str, new: &str) -> String {
     }
 }
 
+/// Gives up an incomplete run so a new one can start. Rows it wrote stay (Weftcheck never deletes); `by` is
+/// recorded in the ledger event.
+pub fn abandon(dst: &mut dyn Destination, run_id: &str, by: &str) -> Result<()> {
+    dst.lock()?;
+    if !dst.runs()?.iter().any(|r| r.run_id == run_id) {
+        return Err(Error::precondition(format!("no run {run_id:?} in the ledger")));
+    }
+    if adapter::status(&dst.events(run_id)?) != RunStatus::Incomplete {
+        return Err(Error::precondition(format!(
+            "run {run_id} is not incomplete; only an incomplete run can be abandoned"
+        )));
+    }
+    dst.append_event(&EventRecord::new(run_id, "abandoned", None, by))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -11,3 +11,4 @@
 | [007](007-conversion-rules.md) | Implicit conversions only when total, deterministic and lossless | accepted |
 | [008](008-no-ddl-no-destructive-statements.md) | No DDL, no destructive statements | accepted |
 | [009](009-connector-registry-and-tested-matrix.md) | One connector contract, a registry, a tested compatibility matrix | accepted |
+| [010](010-one-server-process-same-core.md) | One server process on the same core; state in SQLite; sealed credentials | accepted |

@@ -25,6 +25,18 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - fractional-second precision (`timestamp(p)`, `DATETIME(fsp)`): a value that would round is a row error.
 - **Diagnostics:** E120 (non-InnoDB destination table); E012 now covers `ledger_schema` on MySQL and MariaDB.
 - **`weftcheck-connectors` registry**, shared by every interface.
+- **`weftcheck-server`**: the dashboard's HTTP API v1 (docs/api.md, docs/server.md, ADR-010). It uses the same core and
+  connectors as the CLI and adds:
+  - accounts with Argon2id passwords, roles (viewer, operator, admin), session cookies with idle and maximum age,
+    CSRF tokens, sign-in lockout and rate limits;
+  - a one-time setup token and a local `reset-password` recovery command;
+  - connection passwords encrypted with XChaCha20-Poly1305 and never returned;
+  - jobs (run, verify) with persisted engine events and SSE streaming, at most one active job per migration, and
+    interval schedules that skip rather than overlap;
+  - reports as JSON, CSV and HTML; a dry-run plan; previews with sensitive columns masked; template export; a
+    backup that leaves out credentials; an audit log;
+  - plain HTTP only on loopback, otherwise TLS or a declared HTTPS proxy; a Host allow-list; security headers.
+- `weftcheck_core::json` (plan, schema, history documents) and `run::abandon`, shared by the CLI and the server.
 
 ### Changed
 
@@ -34,6 +46,12 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ### Fixed
 
+- A run started right after a crashed run could be refused with "another Weftcheck process is running": the
+  server had not yet ended the dead session that held the destination lock. PostgreSQL, MySQL and MariaDB
+  destinations now wait up to 5 s for that lock.
+- Test kit: local MySQL servers outlived their tests on Windows, because mysqld runs as a monitor that spawns the
+  server, and only the monitor was killed. Servers now shut down cleanly, and on timeout the whole process tree is
+  killed.
 - The TLS test failed on Linux: PostgreSQL ignores a server key readable by others.
 
 ## 1.0.0 — 2026-12-26

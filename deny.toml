@@ -4,6 +4,9 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# RUSTSEC-2025-0134 is an "unmaintained" notice (no vulnerability) for rustls-pemfile, which mysql 28 uses to read CA
+# files. Weftcheck itself parses PEM with rustls-pki-types. Remove this exception when mysql drops the crate.
+ignore = [{ id = "RUSTSEC-2025-0134", reason = "unmaintained notice only; transitive via mysql 28" }]
 
 [licenses]
 version = 2

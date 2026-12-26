@@ -6,6 +6,7 @@ pub mod compat;
 pub mod error;
 pub mod events;
 pub mod expr;
+pub mod json;
 pub mod model;
 pub mod plan;
 pub mod run;

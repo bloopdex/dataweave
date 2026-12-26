@@ -90,7 +90,17 @@ impl Destination for PgDestination {
 
     fn lock(&mut self) -> Result<()> {
         let key = format!("weftcheck:{}", self.ep.ledger_schema);
-        let got: bool = self.query("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", &[&key])?[0].get(0);
+        // A crashed predecessor's backend can hold the lock for a moment after its client died: wait up to 5 s.
+        let mut got = false;
+        for attempt in 0..20 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            got = self.query("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", &[&key])?[0].get(0);
+            if got {
+                break;
+            }
+        }
         if got {
             Ok(())
         } else {
