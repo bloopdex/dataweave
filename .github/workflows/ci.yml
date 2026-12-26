@@ -72,14 +72,14 @@ jobs:
             | sha256sum -c -
           tar xzf mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
           echo "WEFTCHECK_MONGOD_BIN=$PWD/mongodb-linux-x86_64-ubuntu2404-8.0.40/bin" >> "$GITHUB_ENV"
-      # Redis is built from the release tarball (with TLS, without the bundled modules), checked against the SHA-256 in redis/redis-hashes; the
+      # Redis is built from the release tarball: the server only (src/, with TLS), not the bundled modules, checked against the SHA-256 in redis/redis-hashes; the
       # testkit starts one server per test, plaintext and TLS ports, password and ACL users.
       - name: Redis 8.12.2
         run: |
           curl -sfLO https://download.redis.io/releases/redis-8.12.2.tar.gz
           echo "4e8d8d5d9922eff2357a1c091bf1dc88438c3cded5dd1a826b38d0a8dd667c00  redis-8.12.2.tar.gz" | sha256sum -c -
           tar xzf redis-8.12.2.tar.gz
-          make -C redis-8.12.2 BUILD_TLS=yes BUILD_WITH_MODULES=no -j"$(nproc)" > redis-build.log 2>&1 || { tail -50 redis-build.log; exit 1; }
+          make -C redis-8.12.2/src BUILD_TLS=yes -j"$(nproc)" > redis-build.log 2>&1 || { tail -50 redis-build.log; exit 1; }
           redis-8.12.2/src/redis-server --version
           echo "WEFTCHECK_REDIS_BIN=$PWD/redis-8.12.2/src" >> "$GITHUB_ENV"
       # Valkey runs from the official Linux build, checked against its published SHA-256.
