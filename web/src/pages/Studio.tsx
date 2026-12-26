@@ -157,6 +157,7 @@ export function Studio() {
                 if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
               }}
               spellCheck={false}
+              wrap="off"
               className="min-h-[24rem] w-full resize-y bg-transparent px-3 py-2 font-mono text-xs leading-5 outline-none"
               style={{ maxHeight: "32rem", tabSize: 2 }}
               aria-invalid={validation ? !validation.valid : undefined}

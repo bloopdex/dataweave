@@ -7,7 +7,10 @@
 - [diagnostics.md](diagnostics.md): every error and warning code
 - [verification.md](verification.md): what verification proves and how
 - [security.md](security.md): credentials, what is executed, least privilege, data in outputs
-- [limitations.md](limitations.md): what 1.0 does not do
+- [server.md](server.md): running the dashboard and API server, remote access, containers
+- [api.md](api.md): the HTTP API v1
+- [compatibility.md](compatibility.md) and [type-mapping.md](type-mapping.md): engines, tested paths, type mapping
+- [limitations.md](limitations.md): what Weftcheck does not do
 
 **Design and evidence**
 - [product.md](product.md): principles, commands, outputs, non-goals
@@ -16,5 +19,6 @@
 - [testing.md](testing.md): test layers and the E1–E5 evidence
 - [performance.md](performance.md): benchmark and baseline
 - [maintenance.md](maintenance.md): handover, procedures, outstanding issues, evolution candidates
-- [project/](project/): final completion report, Phase 0 report (22 sections), Source of Truth change proposal
+- [2.0/](2.0/): the 2.0 audit, database research, feature evaluation, security review, status and completion report
+- [project/](project/): the 1.0 completion report, Phase 0 report (22 sections), Source of Truth change proposal
 - [research/phase-0-research.md](research/phase-0-research.md): the research behind the design

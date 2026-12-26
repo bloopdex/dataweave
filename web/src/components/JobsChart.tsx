@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export interface Day {
   date: string;
@@ -7,18 +7,28 @@ export interface Day {
   total: number;
 }
 
-const W = 640;
-const H = 180;
+const H = 200;
 const PAD = { l: 28, r: 8, t: 10, b: 24 };
 
 /** Jobs per day, stacked: succeeded (bottom) and failed (top, hatched). Data straight from /overview. */
 export function JobsChart({ days }: { days: Day[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
+  // Drawn at the container's pixel width, so text keeps its size on any screen.
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(640);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && setW(Math.max(260, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [table]);
   const hatch = useId().replaceAll(":", "");
   const max = Math.max(1, ...days.map((d) => d.total));
   const step = (W - PAD.l - PAD.r) / days.length;
   const bw = Math.min(22, step * 0.62);
+  const every = Math.ceil(52 / step); // date labels need about 52 px each
   const y = (v: number) => PAD.t + (H - PAD.t - PAD.b) * (1 - v / max);
   const other = (d: Day) => Math.max(0, d.total - d.succeeded - d.failed);
   const label = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
@@ -70,8 +80,8 @@ export function JobsChart({ days }: { days: Day[] }) {
           </table>
         </div>
       ) : (
-        <div className="relative">
-          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Jobs per day over the last ${days.length} days; ${days.reduce((a, d) => a + d.total, 0)} in total. Use “Show table” for the values.`}>
+        <div className="relative" ref={box}>
+          <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label={`Jobs per day over the last ${days.length} days; ${days.reduce((a, d) => a + d.total, 0)} in total. Use “Show table” for the values.`}>
             <defs>
               <pattern id={hatch} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                 <rect width="5" height="5" fill="var(--chart-bad)" />
@@ -98,7 +108,7 @@ export function JobsChart({ days }: { days: Day[] }) {
                   {d.failed > 0 && (
                     <rect x={x} y={badTop} width={bw} height={Math.max(1, okTop - badTop - (d.succeeded > 0 ? 2 : 0))} rx="3" fill={`url(#${hatch})`} />
                   )}
-                  {(i % 2 === 0 || days.length <= 7) && (
+                  {i % every === 0 && (
                     <text x={cx} y={H - 6} textAnchor="middle" fontSize="11" fill="var(--muted)">
                       {label(d.date)}
                     </text>

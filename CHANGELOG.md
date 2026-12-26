@@ -6,7 +6,9 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
-## Unreleased (2.0.0)
+## Unreleased
+
+## 2.0.0 — 2026-12-26
 
 ### Added
 
@@ -46,6 +48,12 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - Playwright tests drive the real server and SQLite databases, with axe (WCAG 2.1 AA) on every page, in both
     themes and at phone width.
 - `weftcheck_core::json` (plan, schema, history documents) and `run::abandon`, shared by the CLI and the server.
+- **Documentation**:
+  - the 2.0 security review (docs/2.0/security-review.md);
+  - the feature status, with statuses Implemented, Tested, Partially supported, Planned and Unsupported
+    (docs/2.0/status.md);
+  - MySQL and MariaDB copy and verification figures (docs/performance.md);
+  - server limitations (docs/limitations.md).
 
 - **Release engineering**:
   - a release workflow: version and changelog checks, all CI gates, archives for Linux, Windows and macOS with

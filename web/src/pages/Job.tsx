@@ -44,6 +44,9 @@ function describe(e: JobEvent): string {
   switch (e.name) {
     case "job_started":
       return `${f.kind} job started: ${f.source} → ${f.destination}`;
+    case "run_started":
+    case "run_resumed":
+      return `${e.name === "run_resumed" ? "run resumed" : "run started"}: run ${String(f.run_id)}`;
     case "plan_compiled":
       return `plan ${String(f.plan_hash).slice(0, 12)} compiled (${f.targets} targets, ${f.warnings} warnings)`;
     case "batch_committed":

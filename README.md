@@ -41,10 +41,25 @@ What it guarantees:
   or gaps.
 - Nothing destructive is ever executed.
 
+## Dashboard
+
+`weftcheck-server` serves a web dashboard and an HTTP API (`/api/v1`) on the same core engine as the CLI:
+- connections, with sealed passwords;
+- migrations, edited in a Transformation Studio that validates, plans and previews on the server;
+- confirmed runs, verification reports (JSON, CSV, HTML), history, schedules that never overlap, and monitoring;
+- accounts with viewer, operator and admin roles, and an audit log.
+
+```sh
+weftcheck-server serve --data-dir ./weftcheck-data --web-dir web/dist     # http://127.0.0.1:8080, loopback only
+```
+
+Off loopback it requires HTTPS: its own certificate, or a reverse proxy ([docs/server.md](docs/server.md);
+`compose.yaml` runs it behind Caddy). The container image is `ghcr.io/bloopdex/weftcheck`.
+
 What it is not: an ETL platform, a replication tool, or a schema migrator. See
 [docs/limitations.md](docs/limitations.md).
 
-**Status:** 1.0.0 released; 2.0 in development. Engines: PostgreSQL, MySQL, MariaDB, SQLite. Each
+**Status:** 2.0.0. Engines: PostgreSQL, MySQL, MariaDB, SQLite. Each
 source and destination pair is accepted only when listed in [docs/compatibility.md](docs/compatibility.md). Every listed pair
 has an end-to-end test against real servers (PostgreSQL 18.7, MySQL 8.4, MariaDB 11.8): on Linux CI, with all
 servers required, and locally on Windows. Windows CI runs the PostgreSQL and SQLite paths only.
@@ -52,7 +67,8 @@ servers required, and locally on Windows. Windows CI runs the PostgreSQL and SQL
 ## Build
 
 ```sh
-cargo build --release          # target/release/weftcheck
+cargo build --release          # target/release/weftcheck and weftcheck-server
+(cd web && npm ci && npm run build)   # the dashboard, web/dist
 WEFTCHECK_PG_BIN=/path/to/postgres/bin WEFTCHECK_REQUIRE_PG=1 cargo test --workspace --all-features
 ```
 
@@ -63,4 +79,5 @@ they use `WEFTCHECK_MYSQL_URL` and `WEFTCHECK_MARIADB_URL`, which point at exist
 
 ## Documentation
 
-[docs/index.md](docs/index.md). The license is MIT ([LICENSE](LICENSE)).
+[docs/index.md](docs/index.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports:
+[SECURITY.md](SECURITY.md). The license is MIT ([LICENSE](LICENSE)).

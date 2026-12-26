@@ -1,21 +1,23 @@
 # Maintenance
 
-Handover for Weftcheck 1.0.0 (2026-12-26).
+Handover for Weftcheck 2.0.0 (2026-12-26). The 1.0 handover text below is kept where it still applies.
 
 ## Status
 
 `[FACT]`
-- **MAINTENANCE.** Version 1.0.0 is tagged locally (`v1.0.0`) on branch `master` of `A:\BloopLab\DataWeave`.
-- The repository has **no remote**. Nothing is pushed or published: there is no GitHub repository, no release
-  artifact and no crates.io package (all crates are `publish = false`).
-- Hosting and publication need the owner's decision. See "Publishing" below.
+- **MAINTENANCE.** The repository is https://github.com/bloopdex/dataweave (public), default branch `main`.
+  Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`.
+- The crates are not published to crates.io (`publish = false`). The container image is `ghcr.io/bloopdex/weftcheck`.
+- The feature status is in [2.0/status.md](2.0/status.md), and the security review is in
+  [2.0/security-review.md](2.0/security-review.md).
 
 ## Supported
 
-- PostgreSQL source.
-- PostgreSQL and SQLite (STRICT) destinations.
-- All seven commands. Capabilities are in CHANGELOG.md; the contract is in cli.md and spec-language.md.
-- Tested on Windows 11 with PostgreSQL 18.7 and the bundled SQLite.
+- PostgreSQL, MySQL 8.4, MariaDB 11.8 and SQLite: the 16 paths in [compatibility.md](compatibility.md).
+- The CLI commands. Capabilities are in CHANGELOG.md; the contract is in cli.md and spec-language.md.
+- `weftcheck-server` and the dashboard ([server.md](server.md), [api.md](api.md)).
+- Tested on Linux CI (all engines as service containers) and Windows (locally with all engines; on CI, PostgreSQL
+  and SQLite).
 
 ## Known limitations and outstanding issues
 
@@ -74,29 +76,34 @@ cargo deny check                       # advisories, bans, licenses, sources
 
 ## Development and release procedure
 
-1. Branch from `master`. Make small commits, each with its tests. Update the docs in the same commit as the
+1. Branch from `main` (see CONTRIBUTING.md). Make small commits, each with its tests. Update the docs in the same commit as the
    behaviour.
 2. Before committing: inspect the diff, check for stray files and secrets, then run fmt, clippy, the full tests
    with `WEFTCHECK_REQUIRE_PG=1`, and `cargo deny`.
 3. Release:
-   - bump `version` in the workspace `Cargo.toml`;
-   - move the CHANGELOG entries under the new version and date;
-   - re-run the benchmark if performance-relevant code changed, and update performance.md;
-   - commit, then create an annotated tag `vX.Y.Z`.
-4. Publishing (not done for 1.0.0; needs authorization): create the remote repository, push `master` and the tag,
-   let CI pass on Linux and Windows, and attach release binaries with checksums.
+   - bump `version` in the workspace `Cargo.toml` and in `web/package.json`;
+   - move the CHANGELOG "Unreleased" entries under `## X.Y.Z — date`;
+   - re-run the benchmarks if performance-relevant code changed, and update performance.md;
+   - merge through a pull request with all checks passing;
+   - tag `main` with `vX.Y.Z` and push the tag. The release workflow checks the versions and the changelog, runs
+     every CI gate, and publishes archives, `SHA256SUMS`, the GitHub release and the GHCR image. Check the
+     workflow's result before announcing anything.
 
 ## Evolution candidates
 
 Ordered by value to the core claim, verified migrations. Each needs the evaluation in the BloopLab lifecycle before
 work starts.
 
-1. CI on hosted runners and a PostgreSQL version matrix. This is maintenance, not evolution, and comes first.
-2. `timestamp(p)`/`time(p)` precision in the canonical model.
+Done in 2.0: CI on hosted runners, `timestamp(p)` precision, MySQL, MariaDB and SQLite sources.
+
+1. A PostgreSQL version matrix in CI (13 to 18).
+2. Cancelling a running job between batches (server and CLI).
 3. Plan description in the ledger, for schema-change diffs on resume.
 4. Overlapped read and write (performance).
 5. `verify` for copies made by other tools (no ledger): a verification mode without drift checks. Phase 0 counted
    it towards usefulness.
 6. Cyclic and self-referencing relationships via deferred constraints (lifts E113).
-7. Further destinations, a MySQL source, and CDC are only worth adding if real migrations need them. The anti-clone
+7. Server: a backup restore endpoint, schedule interval editing in the dashboard, notifications (webhook), and
+   ownership per team.
+8. Further engines and CDC are only worth adding if real migrations need them. The anti-clone
    rule applies: Weftcheck must not become a connector catalogue.

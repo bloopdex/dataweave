@@ -6,6 +6,7 @@ import { ApiError, del, get, post, type Connection, type Job, type LedgerRun, ty
 import { useAuth } from "../lib/auth";
 import { Card, ConfirmDialog, Empty, EngineLabel, ErrorNote, Field, Loading, num, PageHeader, StatusBadge, Time } from "../components/ui";
 import { JobsTable } from "../components/JobsTable";
+import { every } from "./Schedules";
 
 export function Migrations() {
   const { can } = useAuth();
@@ -342,11 +343,9 @@ export function MigrationDetail() {
                 {mine.map((s) => (
                   <li key={s.id} className="flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      {s.kind} every {s.interval_minutes} min {s.enabled ? "" : "(paused)"}
+                      <span className="capitalize">{s.kind}</span> {every(s.interval_minutes)}
                     </span>
-                    <span className="text-muted">
-                      next <Time at={s.next_run_at} />
-                    </span>
+                    <span className="text-muted">{s.enabled ? <>next <Time at={s.next_run_at} /></> : "paused"}</span>
                   </li>
                 ))}
               </ul>

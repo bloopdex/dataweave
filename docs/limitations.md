@@ -76,3 +76,20 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 - Invariant results show the scalar each query returned.
 - Errors relayed from the database can quote the value the server refused. See [security.md](security.md).
 - There is no option to include row values in reports.
+
+## Server and dashboard (2.0)
+
+- **One shared workspace.** Connections, migrations and jobs belong to the installation, not to a user or team.
+  Roles decide what a user may do, not which objects they see.
+- **No job cancellation.** A running job cannot be stopped from the dashboard. Stopping the server interrupts it
+  safely, and the next run resumes.
+- **No restore endpoint.** A configuration backup restores by hand, through the dashboard or the API. To restore
+  everything, copy the data directory back.
+- **SQLite connections** are files in `data_dir/sqlite`. The server never opens an arbitrary path.
+- **Previews mask by column name.** A secret held in a column with an innocent name is shown.
+- **Network reach.** An operator can make the server connect to any host and port named in a connection, and the
+  connection test reports whether it was reachable. Restrict the server's egress to the database networks (see
+  [2.0/security-review.md](2.0/security-review.md)).
+- **One process.** State lives in SQLite with a single connection. The server is not meant to run as several
+  replicas behind a load balancer.
+- **Live progress polls.** The event stream (SSE) checks the state database every second.
