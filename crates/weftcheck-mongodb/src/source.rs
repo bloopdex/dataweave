@@ -2,6 +2,7 @@
 
 use crate::{DOCUMENT, Session, connect, decode, encode, mongo_error, to_json};
 use bson::{Bson, Document, doc};
+use mongodb::action::Action;
 use mongodb::sync::ClientSession;
 use std::collections::HashSet;
 use weftcheck_core::adapter::{RowSink, Source};
@@ -117,7 +118,8 @@ impl MongoSource {
         Ok(())
     }
 
-    /// Range queries on `_id` match one BSON type only: other `_id`s would be skipped. Checked once per collection.
+    /// Range queries on `_id` match one BSON type only: other `_id`s would be skipped. Checked once per collection
+    /// per snapshot, inside it, so a document of another type added after a check cannot pass verification unseen.
     fn check_id_type(&mut self, t: &TargetPlan) -> Result<()> {
         if self.checked.contains(&t.source.name) {
             return Ok(());
@@ -129,6 +131,7 @@ impl MongoSource {
             .collection::<Document>(&t.source.name)
             .find_one(doc! { "_id": { "$not": { "$type": &native } } })
             .projection(doc! { "_id": 1 })
+            .optional(self.snap.as_mut(), |f, s| f.session(s))
             .run()
             .map_err(|e| mongo_error(e, &self.ctx()))?;
         if other.is_some() {
@@ -208,6 +211,7 @@ impl Source for MongoSource {
 
     fn begin_snapshot(&mut self) -> Result<()> {
         let ctx = self.ctx();
+        self.checked.clear();
         self.snap = Some(
             self.s
                 .client

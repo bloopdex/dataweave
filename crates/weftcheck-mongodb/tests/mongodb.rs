@@ -258,6 +258,54 @@ fn standalone_servers_unvalidated_destinations_and_mixed_ids_are_refused() {
     assert!(e.message.contains("more than one BSON type"), "{}", e.message);
     assert!(m.documents(&dst, "mixed").is_empty());
 
+    // Regression: the check was cached from the copy, so an _id of another type added afterwards was outside every
+    // range verification read, and the same process reported "passed". It is now checked inside the snapshot.
+    // (its own destination database: the failed run above still holds the lease on dst)
+    let late = m.create_database("late_dst");
+    m.run(&src, r#"[{"insert": "late", "documents": [{"_id": 1}, {"_id": 2}]}]"#);
+    m.run(
+        &late,
+        &format!(
+            "[{}]",
+            create("late", r#"["_id"]"#, r#"{"_id": {"bsonType": "int"}}"#, false)
+        ),
+    );
+    let spec = spec_for(
+        &m,
+        &src,
+        &late,
+        "[[target]]\ntable = \"late\"\nfrom = \"late\"\nignore = [\"document\"]\n[target.columns]\n_id = \"_id\"\n",
+    );
+    let mut o = open_mongo(&spec).unwrap_or_else(|e| panic!("{e:?}"));
+    let r = run::run(&spec, &o.plan, &mut o.src, &mut o.dst, &mut NullSink).unwrap();
+    m.run(&src, r#"[{"insert": "late", "documents": [{"_id": "three"}]}]"#);
+    match verify::verify(&spec, &o.plan, Some(&r.run_id), &mut o.src, &mut o.dst, &mut NullSink) {
+        Ok(v) => assert_ne!(v.status, Status::Passed, "{:#}", v.report),
+        Err(e) => assert!(e.message.contains("more than one BSON type"), "{}", e.message),
+    }
+
+    // An embedded-document _id cannot bound a page (its field order is not kept): the planner refuses it as a key.
+    m.run(
+        &src,
+        r#"[{"insert": "nested", "documents": [{"_id": {"b": 1, "a": 2}}]}]"#,
+    );
+    m.run(
+        &late,
+        &format!(
+            "[{}]",
+            create("nested", r#"["_id"]"#, r#"{"_id": {"bsonType": "object"}}"#, false)
+        ),
+    );
+    let spec = spec_for(
+        &m,
+        &src,
+        &late,
+        "[[target]]\ntable = \"nested\"\nfrom = \"nested\"\nignore = [\"document\"]\n[target.columns]\n_id = \"_id\"\n",
+    );
+    let e = open_mongo(&spec).err().expect("an object _id is refused");
+    assert!(e.diagnostics.iter().any(|d| d.code == "E107"), "{e:?}");
+    assert!(m.documents(&late, "nested").is_empty());
+
     // Invariants are SQL: refused when the spec is read.
     let text = format!(
         "version = 1\n[source]\n{}[destination]\n{}[[target]]\ntable = \"plain\"\nfrom = \"plain\"\nignore = [\"document\"]\n\

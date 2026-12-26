@@ -108,6 +108,16 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   `unsupported`. 31 candidates, each with its reason in `weftcheck connectors`, the API and the dashboard.
 
 ### Fixed
+- **Security (server):** a migration body that was not valid TOML on its own (an unterminated `'''` string) could
+  swallow the connection sections appended after it. Its own `[source]` or `[destination]` then replaced the saved
+  connection, so an operator could point a migration at another host, with a server environment variable as
+  the password, or at any SQLite file the server can read. A body must now parse on its own before it is
+  composed; otherwise it gets the located syntax error (E001). The reproduction uses a Redis keyspace prefix
+  (new in 3.0); 2.0.0 has the same body check, but whether a 2.0 connection field can close the string was not
+  verified.
+- MongoDB: the check that every `_id` has one BSON type was cached from the copy. A document with an `_id` of
+  another type, inserted after it, was outside every range verification read, and `weftcheck run` reported
+  "passed". The check now runs inside each verification snapshot.
 - Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"
   check, so the second write replaced or merged into the first. The batch is now refused before anything is sent.
   With the 3.0 expression language a key can only be copied unchanged, so no released mapping could produce this.
