@@ -1,4 +1,4 @@
-//! The MySQL and MariaDB connector against real servers (each test runs once per configured flavor): type mapping
+//! The MySQL, MariaDB and TiDB connector against real servers (each test runs once per configured flavor): type mapping
 //! and exact round trips of every supported type, authentication, read-only sources, value checks before writing,
 //! transactional tables only, the destination lock, TLS without plaintext fallback, and batch atomicity with resume.
 
@@ -12,7 +12,7 @@ use weftcheck_mysql::{MysqlDestination, MysqlSource};
 use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
 
 fn servers() -> Vec<MyServer> {
-    [Flavor::Mysql, Flavor::Mariadb]
+    [Flavor::Mysql, Flavor::Mariadb, Flavor::Tidb]
         .into_iter()
         .filter_map(MyServer::start)
         .collect()
@@ -137,7 +137,7 @@ fn every_supported_type_is_discovered_and_round_trips_exactly() {
         );
         assert_eq!(ty("s"), C::Opaque);
         match my.flavor {
-            Flavor::Mysql => assert_eq!(ty("j"), C::Json { binary: true }),
+            Flavor::Mysql | Flavor::Tidb => assert_eq!(ty("j"), C::Json { binary: true }),
             Flavor::Mariadb => {
                 assert_eq!(ty("j"), C::Json { binary: false });
                 assert_eq!(ty("u"), C::Uuid);
@@ -192,14 +192,17 @@ fn sources_are_read_only_and_engines_must_match() {
             "[[target]]\ntable = \"t\"\nfrom = \"t\"\n[target.columns]\nid = \"id\"\n",
         );
         let mut src = MysqlSource::connect(&spec.source).unwrap();
-        assert_eq!(
-            src.query_scalar("SELECT @@session.transaction_read_only").unwrap(),
-            Value::Int(1)
-        );
+        // TiDB has no read-only sessions (docs/connectors/tidb.md): the source sends only SELECT statements.
+        if my.flavor != Flavor::Tidb {
+            assert_eq!(
+                src.query_scalar("SELECT @@session.transaction_read_only").unwrap(),
+                Value::Int(1)
+            );
+        }
         let mut other = spec.source.clone();
         other.engine = match my.flavor {
             Flavor::Mysql => weftcheck_core::model::Engine::Mariadb,
-            Flavor::Mariadb => weftcheck_core::model::Engine::Mysql,
+            Flavor::Mariadb | Flavor::Tidb => weftcheck_core::model::Engine::Mysql,
         };
         let e = MysqlSource::connect(&other).err().expect("engine mismatch");
         assert_eq!(e.kind, ErrorKind::Precondition);
@@ -233,6 +236,10 @@ fn values_the_column_cannot_hold_are_rejected_before_writing_and_non_innodb_tabl
         let v = verify::verify(&spec, &o.plan, Some(&r.run_id), &mut o.src, &mut o.dst, &mut NullSink).unwrap();
         assert_eq!(v.status, Status::Passed, "{:#}", v.report);
 
+        // TiDB accepts ENGINE=MyISAM and stores every table transactionally, so there is nothing to refuse.
+        if my.flavor == Flavor::Tidb {
+            continue;
+        }
         let myisam = spec_for(
             &my,
             &src,
@@ -308,11 +315,21 @@ fn tls_never_falls_back_to_plaintext() {
                     "SELECT COUNT(*) FROM performance_schema.global_status \
                      WHERE VARIABLE_NAME = 'Current_tls_cert' AND VARIABLE_VALUE <> ''"
                 }
-                Flavor::Mariadb => "SELECT @@have_ssl = 'YES'",
+                Flavor::Mariadb | Flavor::Tidb => "SELECT @@have_ssl = 'YES'",
             },
         ) == 1;
         match MysqlSource::connect(&spec.source) {
             Ok(mut s) if has_tls => {
+                eprintln!("{}: TLS available, checking require and verify-full", my.flavor.name());
+                // TiDB has no status tables to read the cipher from; the verify-full refusal below shows the handshake.
+                if my.flavor == Flavor::Tidb {
+                    spec.source.tls = TlsMode::VerifyFull;
+                    let e = MysqlSource::connect(&spec.source)
+                        .err()
+                        .expect("an untrusted certificate");
+                    assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message);
+                    continue;
+                }
                 let v = s
                     .query_scalar(
                         "SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS WHERE VARIABLE_NAME = 'Ssl_cipher'",
@@ -332,7 +349,13 @@ fn tls_never_falls_back_to_plaintext() {
                 assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message);
             }
             Ok(_) => panic!("{}: tls = require connected to a server without TLS", my.flavor.name()),
-            Err(e) if !has_tls => assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message),
+            Err(e) if !has_tls => {
+                eprintln!(
+                    "{}: no TLS on this server, checking that require refuses",
+                    my.flavor.name()
+                );
+                assert_eq!(e.kind, ErrorKind::Connection, "{}", e.message)
+            }
             Err(e) => panic!("{}: {}", my.flavor.name(), e.message),
         }
     }

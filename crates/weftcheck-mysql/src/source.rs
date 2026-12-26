@@ -1,9 +1,12 @@
 //! The source side: a read-only session, keyset paging, consistent-snapshot scans.
 
-use crate::{catalog, connect, from_mysql, ident, my_error, qualified, scalar, server_engine, to_param};
+use crate::{
+    catalog, connect, from_mysql, guard, ident, my_error, qualified, scalar, server_engine, start_snapshot, to_param,
+};
 use mysql::prelude::Queryable;
 use mysql::{Conn, Row};
 use weftcheck_core::adapter::{RowSink, Source};
+use weftcheck_core::model::Engine;
 use weftcheck_core::model::{Dataset, Value};
 use weftcheck_core::plan::TargetPlan;
 use weftcheck_core::spec::Endpoint;
@@ -16,7 +19,7 @@ pub struct MysqlSource {
 
 /// Connects and checks that the server is the engine the spec names (their type rules differ).
 pub(crate) fn open(ep: &Endpoint, read_only: bool) -> Result<Conn> {
-    let mut conn = connect(ep, read_only)?;
+    let mut conn = connect(ep)?;
     let actual = server_engine(&mut conn, &ep.describe())?;
     if actual != ep.engine {
         return Err(Error::precondition(format!(
@@ -25,14 +28,20 @@ pub(crate) fn open(ep: &Endpoint, read_only: bool) -> Result<Conn> {
             ep.engine
         ))
         .with_hint(format!(
-            "set engine = \"{actual}\": MySQL and MariaDB differ in JSON, UUID and range rules"
+            "set engine = \"{actual}\": MySQL, MariaDB and TiDB differ in JSON, UUID, range and transaction rules"
         )));
+    }
+    // TiDB rejects read-only sessions; there the source is read-only because it is sent only SELECT statements.
+    if read_only && actual != Engine::Tidb {
+        let s = "SET SESSION TRANSACTION READ ONLY";
+        guard(s)?;
+        conn.query_drop(s).map_err(|e| my_error(e, &ep.describe()))?;
     }
     Ok(conn)
 }
 
 impl MysqlSource {
-    /// Connects with every transaction read-only (`SET SESSION TRANSACTION READ ONLY`).
+    /// Connects with every transaction read-only (`SET SESSION TRANSACTION READ ONLY`; not on TiDB, see `open`).
     pub fn connect(ep: &Endpoint) -> Result<Self> {
         Ok(MysqlSource {
             conn: open(ep, true)?,
@@ -122,7 +131,7 @@ impl Source for MysqlSource {
         let ctx = self.ctx();
         for s in [
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
-            "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+            start_snapshot(self.ep.engine),
         ] {
             self.conn.query_drop(s).map_err(|e| my_error(e, &ctx))?;
         }

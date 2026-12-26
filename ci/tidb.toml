@@ -1,0 +1,4 @@
+# TiDB for the test suite (.github/workflows/ci.yml, docs/testing.md): a single tidb-server on its embedded
+# storage, with a self-signed certificate so the TLS tests have something to refuse under verify-full.
+[security]
+auto-tls = true

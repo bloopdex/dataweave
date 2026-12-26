@@ -384,7 +384,7 @@ impl Destination for MysqlDestination {
 
     fn begin_snapshot(&mut self) -> Result<()> {
         self.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", vec![])?;
-        self.exec("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY", vec![])
+        self.exec(crate::start_snapshot(self.ep.engine), vec![])
     }
 
     fn end_snapshot(&mut self) -> Result<()> {

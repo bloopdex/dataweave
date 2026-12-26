@@ -1,10 +1,12 @@
-//! MySQL and MariaDB servers for integration tests (docs/testing.md § MySQL and MariaDB in tests).
+//! MySQL, MariaDB and TiDB servers for integration tests (docs/testing.md § Database servers in tests).
 //!
 //! Either a throwaway local server started from binaries (`WEFTCHECK_MYSQL_BIN`, `WEFTCHECK_MARIADB_BIN`: the
 //! directory holding `mysqld` or `mariadbd`), or an existing server given by URL (`WEFTCHECK_MYSQL_URL`,
 //! `WEFTCHECK_MARIADB_URL`: `root@host:port`, password in `WEFTCHECK_MYSQL_ROOT_PASSWORD` /
 //! `WEFTCHECK_MARIADB_ROOT_PASSWORD`), as CI service containers provide. Tests on an existing server use databases
-//! with a random suffix and drop them afterwards. `WEFTCHECK_REQUIRE_MYSQL=1` turns a missing server into a failure.
+//! with a random suffix and drop them afterwards. `WEFTCHECK_REQUIRE_MYSQL=1` turns a missing MySQL or MariaDB server
+//! into a failure. TiDB has no Windows build and no local mode: only `WEFTCHECK_TIDB_URL` (`root@host:port`), with
+//! `WEFTCHECK_REQUIRE_TIDB=1`.
 
 use mysql::prelude::Queryable;
 use std::path::PathBuf;
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 pub enum Flavor {
     Mysql,
     Mariadb,
+    Tidb,
 }
 
 impl Flavor {
@@ -22,6 +25,7 @@ impl Flavor {
         match self {
             Flavor::Mysql => "mysql",
             Flavor::Mariadb => "mariadb",
+            Flavor::Tidb => "tidb",
         }
     }
     fn env(self, suffix: &str) -> Option<String> {
@@ -50,13 +54,20 @@ impl MyServer {
     pub fn start(flavor: Flavor) -> Option<MyServer> {
         let server = if let Some(url) = flavor.env("URL") {
             Some(Self::external(flavor, &url))
+        } else if flavor == Flavor::Tidb {
+            None
         } else {
             flavor.env("BIN").map(|bin| Self::local(flavor, PathBuf::from(bin)))
         };
         let Some(server) = server else {
-            if std::env::var("WEFTCHECK_REQUIRE_MYSQL").as_deref() == Ok("1") {
+            let require = if flavor == Flavor::Tidb {
+                "WEFTCHECK_REQUIRE_TIDB"
+            } else {
+                "WEFTCHECK_REQUIRE_MYSQL"
+            };
+            if std::env::var(require).as_deref() == Ok("1") {
                 panic!(
-                    "WEFTCHECK_REQUIRE_MYSQL=1 but no {} server is configured (WEFTCHECK_{}_BIN or _URL)",
+                    "{require}=1 but no {} server is configured (WEFTCHECK_{}_BIN or _URL)",
                     flavor.name(),
                     flavor.name().to_uppercase()
                 );
@@ -74,6 +85,10 @@ impl MyServer {
         server.exec(&format!(
             "CREATE USER IF NOT EXISTS '{TEST_USER}'@'%' IDENTIFIED BY '{TEST_PASSWORD}'"
         ));
+        if flavor == Flavor::Tidb {
+            // Off by default: TiDB parses CHECK constraints and ignores them unless this is on.
+            server.exec("SET GLOBAL tidb_enable_check_constraint = ON");
+        }
         Some(server)
     }
 
@@ -111,6 +126,7 @@ impl MyServer {
             Flavor::Mariadb => Command::new(exe("mariadb-install-db"))
                 .arg(format!("--datadir={}", data.display()))
                 .output(),
+            Flavor::Tidb => unreachable!("TiDB runs only as an existing server"),
         }
         .expect("initialize the data directory");
         assert!(
@@ -123,6 +139,7 @@ impl MyServer {
         let server = match flavor {
             Flavor::Mysql => exe("mysqld"),
             Flavor::Mariadb => exe("mariadbd"),
+            Flavor::Tidb => unreachable!("TiDB runs only as an existing server"),
         };
         let mut cmd = Command::new(server);
         cmd.arg("--no-defaults")

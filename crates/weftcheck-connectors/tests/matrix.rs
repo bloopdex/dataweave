@@ -20,6 +20,7 @@ struct Servers {
     pg: Option<PgCluster>,
     mysql: Option<MyServer>,
     mariadb: Option<MyServer>,
+    tidb: Option<MyServer>,
     crdb: Option<CrdbServer>,
     dir: tempfile::TempDir,
     seq: std::cell::Cell<u32>,
@@ -49,7 +50,7 @@ fn ddl(e: Engine) -> String {
             "text",
             "",
         ),
-        Engine::Mysql | Engine::Mariadb => (
+        Engine::Mysql | Engine::Mariadb | Engine::Tidb => (
             "INT",
             "BIGINT",
             "VARCHAR(100)",
@@ -126,6 +127,7 @@ impl Servers {
             pg: PgCluster::start(),
             mysql: MyServer::start(Flavor::Mysql),
             mariadb: MyServer::start(Flavor::Mariadb),
+            tidb: MyServer::start(Flavor::Tidb),
             crdb: CrdbServer::start(),
             dir: tempfile::tempdir().unwrap(),
             seq: Default::default(),
@@ -136,6 +138,7 @@ impl Servers {
         match e {
             Engine::Mysql => self.mysql.as_ref(),
             Engine::Mariadb => self.mariadb.as_ref(),
+            Engine::Tidb => self.tidb.as_ref(),
             _ => None,
         }
     }
@@ -165,7 +168,7 @@ impl Servers {
                     name,
                 }
             }
-            Engine::Mysql | Engine::Mariadb => {
+            Engine::Mysql | Engine::Mariadb | Engine::Tidb => {
                 let my = self.my(e).unwrap();
                 let name = my.create_database("m");
                 my.exec_in(&name, &sql);
@@ -208,7 +211,7 @@ impl Servers {
         match db.engine {
             Engine::Postgres => self.pg.as_ref().unwrap().exec(&db.name, sql),
             Engine::Cockroach => self.crdb.as_ref().unwrap().exec(Some(&db.name), sql),
-            Engine::Mysql | Engine::Mariadb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
+            Engine::Mysql | Engine::Mariadb | Engine::Tidb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
             Engine::Sqlite => {
                 rusqlite::Connection::open(&db.name)
                     .unwrap()

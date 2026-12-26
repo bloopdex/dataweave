@@ -24,6 +24,11 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - hidden columns (`rowid`) are not migrated; snapshots are bounded by the garbage-collection window;
   - see docs/connectors/cockroachdb.md.
 - CI downloads CockroachDB with a pinned SHA-256 and runs its suite on Linux and Windows.
+- **TiDB 8.5** as a source and a destination (engine `tidb`, through the MySQL connector):
+  - 11 new paths, to and from every other engine and TiDB to TiDB (36 in all), tested in the Linux CI job; TiDB has no
+    Windows build;
+  - snapshot reads without `READ ONLY`, which TiDB rejects; the source user should hold only `SELECT`;
+  - see docs/connectors/tidb.md.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example
