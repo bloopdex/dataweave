@@ -1,0 +1,27 @@
+[package]
+name = "weftcheck-connectors"
+description = "The connector registry: opens a source or destination for any supported engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+weftcheck-core.workspace = true
+weftcheck-postgres.workspace = true
+weftcheck-mysql.workspace = true
+weftcheck-sqlite.workspace = true
+
+[dev-dependencies]
+weftcheck-testkit.workspace = true
+mysql.workspace = true
+postgres.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

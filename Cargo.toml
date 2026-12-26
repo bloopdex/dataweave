@@ -7,13 +7,15 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
-repository = "https://github.com/bloopdex/weftcheck"
+repository = "https://github.com/bloopdex/dataweave"
 authors = ["Mohammed Rami Benhamida"]
 
 [workspace.dependencies]
 weftcheck-core = { path = "crates/weftcheck-core" }
 weftcheck-postgres = { path = "crates/weftcheck-postgres" }
 weftcheck-sqlite = { path = "crates/weftcheck-sqlite" }
+weftcheck-mysql = { path = "crates/weftcheck-mysql" }
+weftcheck-connectors = { path = "crates/weftcheck-connectors" }
 weftcheck-testkit = { path = "crates/weftcheck-testkit" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
@@ -22,6 +24,8 @@ bigdecimal = "0.4"
 blake3 = "1"
 getrandom = "0.3"
 postgres = "0.19"
+# Pure-Rust compression and rustls with ring (aws-lc needs cmake and nasm on Windows). MariaDB ed25519 auth (client_ed25519) is left out: it pulls curve25519-dalek (RUSTSEC-2026-0620).
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "buffer-pool", "rustls-tls-ring"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 proptest = "1"

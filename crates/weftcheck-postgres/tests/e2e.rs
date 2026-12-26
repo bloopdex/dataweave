@@ -483,21 +483,20 @@ fn pages_read_nulls_as_nulls() {
 }
 
 #[test]
-fn rounding_by_a_lower_precision_timestamp_column_is_reported_by_verification() {
-    // Known limit (docs/limitations.md): timestamp(p) precision is not modelled, so PostgreSQL rounds on write.
-    // The safety net is verification, which must report the rounded rows as changed.
+fn a_value_a_lower_precision_timestamp_column_would_round_is_a_row_error() {
+    // 1.x wrote it and left the rounding to verification; 2.0 models timestamp(p) and refuses the value.
     let Some(pg) = PgCluster::start() else { return };
     pg.create_database("src");
     pg.create_database("dst");
     pg.exec(
         "src",
         "CREATE TABLE ev (id int PRIMARY KEY, at timestamp NOT NULL);
-         INSERT INTO ev VALUES (1, '2024-01-01 10:00:00'), (2, '2024-01-01 10:00:00.123456')",
+         INSERT INTO ev VALUES (1, '2024-01-01 10:00:00.123'), (2, '2024-01-01 10:00:00.123456')",
     );
     pg.exec("dst", "CREATE TABLE ev (id int PRIMARY KEY, at timestamp(3) NOT NULL)");
     let text = format!(
         "version = 1\n[source]\nengine = \"postgres\"\nurl = \"{}\"\n[destination]\nengine = \"postgres\"\nurl = \"{}\"\n\
-         [[target]]\ntable = \"ev\"\nfrom = \"ev\"\n[target.columns]\nid = \"id\"\nat = \"at\"\n",
+         [run]\non_row_error = \"reject\"\n[[target]]\ntable = \"ev\"\nfrom = \"ev\"\n[target.columns]\nid = \"id\"\nat = \"at\"\n",
         pg.url("src"),
         pg.url("dst")
     );
@@ -507,12 +506,11 @@ fn rounding_by_a_lower_precision_timestamp_column_is_reported_by_verification() 
     };
     let (mut src, mut dst, s, d) = connect(&env);
     let plan = compile(&env, &s, &d);
-    run::run(&env.spec, &plan, &mut src, &mut dst, &mut NullSink).expect("run");
+    assert_eq!(plan.targets[0].dest.column("at").unwrap().fraction_digits, Some(3));
+    let r = run::run(&env.spec, &plan, &mut src, &mut dst, &mut NullSink).expect("run");
+    assert_eq!((r.targets[0].written, r.targets[0].rejected), (1, 1));
+    assert_eq!(dst.rejected_keys(&r.run_id, "ev").unwrap(), vec![vec!["2".to_string()]]);
     drop((src, dst));
     let (status, rep) = verify_now(&env);
-    assert_eq!(status, Status::Failed, "{rep:#}");
-    let changed = &target(&rep, "ev")["discrepancies"]["changed"];
-    assert_eq!(changed.as_array().unwrap().len(), 1, "{rep:#}");
-    assert_eq!(changed[0]["source_key"], serde_json::json!(["2"]));
-    assert_eq!(changed[0]["columns"], serde_json::json!(["at"]));
+    assert_eq!(status, Status::Passed, "{rep:#}");
 }

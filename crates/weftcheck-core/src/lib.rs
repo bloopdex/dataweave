@@ -2,6 +2,7 @@
 //! written against adapter traits. No I/O happens here except through those traits.
 
 pub mod adapter;
+pub mod compat;
 pub mod error;
 pub mod events;
 pub mod expr;

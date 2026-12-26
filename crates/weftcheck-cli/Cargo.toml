@@ -14,9 +14,8 @@ name = "weftcheck"
 path = "src/main.rs"
 
 [dependencies]
+weftcheck-connectors.workspace = true
 weftcheck-core.workspace = true
-weftcheck-postgres.workspace = true
-weftcheck-sqlite.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 

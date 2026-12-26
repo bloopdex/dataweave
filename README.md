@@ -44,8 +44,10 @@ What it guarantees:
 What it is not: an ETL platform, a replication tool, or a schema migrator. See
 [docs/limitations.md](docs/limitations.md).
 
-**Status:** 1.0.0. Source: PostgreSQL. Destinations: PostgreSQL, SQLite (STRICT tables). Tested on Windows with
-PostgreSQL 18.7.
+**Status:** 1.0.0 released; 2.0 in development. Engines: PostgreSQL, MySQL, MariaDB, SQLite. Each
+source and destination pair is accepted only when listed in [docs/compatibility.md](docs/compatibility.md). Every listed pair
+has an end-to-end test against real servers (PostgreSQL 18.7, MySQL 8.4, MariaDB 11.8): on Linux CI, with all
+servers required, and locally on Windows. Windows CI runs the PostgreSQL and SQLite paths only.
 
 ## Build
 
@@ -55,6 +57,9 @@ WEFTCHECK_PG_BIN=/path/to/postgres/bin WEFTCHECK_REQUIRE_PG=1 cargo test --works
 ```
 
 Rust 1.89 or later. The tests start their own throwaway PostgreSQL clusters from `WEFTCHECK_PG_BIN`.
+MySQL and MariaDB tests use `WEFTCHECK_MYSQL_BIN` and `WEFTCHECK_MARIADB_BIN`, which start local servers. Alternatively
+they use `WEFTCHECK_MYSQL_URL` and `WEFTCHECK_MARIADB_URL`, which point at existing servers, as CI does. Set
+`WEFTCHECK_REQUIRE_MYSQL=1` to fail rather than skip when a server is missing.
 
 ## Documentation
 

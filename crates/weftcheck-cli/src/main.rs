@@ -99,6 +99,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show the supported engines and the tested source → destination paths.
+    Connectors {
+        /// Print the matrix as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Give up an incomplete run so a new one can start (data already written stays; nothing is deleted).
     Abandon {
         /// The specification file (TOML).
@@ -121,6 +127,10 @@ fn main() -> ExitCode {
         log::LogFormat::Human
     };
     let mut sink = log::StderrSink { format };
+    if let Command::Connectors { json } = cli.command {
+        connectors(json);
+        return ExitCode::SUCCESS;
+    }
     let path = match &cli.command {
         Command::Check { spec }
         | Command::Plan { spec, .. }
@@ -129,6 +139,7 @@ fn main() -> ExitCode {
         | Command::Verify { spec, .. }
         | Command::History { spec, .. }
         | Command::Abandon { spec, .. } => spec.clone(),
+        Command::Connectors { .. } => unreachable!("handled above"),
     };
     let result = spec::load(&path).and_then(|spec| match cli.command {
         Command::Check { .. } => check(&path, &spec),
@@ -145,6 +156,7 @@ fn main() -> ExitCode {
         }
         Command::History { json, .. } => history(&spec, json),
         Command::Abandon { run, .. } => abandon(&spec, &run),
+        Command::Connectors { .. } => unreachable!("handled above"),
     });
     match result {
         Ok(code) => ExitCode::from(code),
@@ -156,14 +168,11 @@ fn main() -> ExitCode {
 }
 
 fn open_source(spec: &Spec) -> Result<Box<dyn Source>> {
-    Ok(Box::new(weftcheck_postgres::PgSource::connect(&spec.source)?))
+    Ok(weftcheck_connectors::open_source(&spec.source)?)
 }
 
 fn open_destination(spec: &Spec) -> Result<Box<dyn Destination>> {
-    match spec.destination.engine {
-        Engine::Postgres => Ok(Box::new(weftcheck_postgres::PgDestination::connect(&spec.destination)?)),
-        Engine::Sqlite => Ok(Box::new(weftcheck_sqlite::SqliteDestination::open(&spec.destination)?)),
-    }
+    Ok(weftcheck_connectors::open_destination(&spec.destination)?)
 }
 
 struct Session {
@@ -484,6 +493,45 @@ fn abandon(spec: &Spec, run_id: &str) -> Result<u8> {
     dst.append_event(&EventRecord::new(run_id, "abandoned", None, "by weftcheck abandon"))?;
     println!("run {run_id} abandoned; rows it wrote remain in the destination (Weftcheck never deletes)");
     Ok(0)
+}
+
+fn connectors(as_json: bool) {
+    use weftcheck_core::compat;
+    if as_json {
+        let paths: Vec<Json> = compat::MATRIX
+            .iter()
+            .map(|p| {
+                json!({"source": p.source.to_string(), "destination": p.destination.to_string(), "evidence": p.evidence})
+            })
+            .collect();
+        let names = |v: Vec<Engine>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+        println!(
+            "{:#}",
+            json!({
+                "format": "weftcheck.connectors/v1",
+                "sources": names(compat::sources()),
+                "destinations": names(compat::destinations()),
+                "paths": paths,
+            })
+        );
+        return;
+    }
+    let w = 10;
+    print!("{:<w$}", "from \\ to");
+    for d in Engine::ALL {
+        print!("{:<w$}", d.to_string());
+    }
+    println!();
+    for s in Engine::ALL {
+        print!("{:<w$}", s.to_string());
+        for d in Engine::ALL {
+            print!("{:<w$}", if compat::path(s, d).is_some() { "tested" } else { "-" });
+        }
+        println!();
+    }
+    println!(
+        "\n\"tested\": an end-to-end migrate-and-verify test runs against real servers; other pairs are refused (E003)"
+    );
 }
 
 fn print_diagnostics(path: &Path, diags: &[Diagnostic]) {

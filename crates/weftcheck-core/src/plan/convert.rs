@@ -99,7 +99,7 @@ pub fn assignment(from: &TypeInfo, col: &Column, engine: Engine) -> Result<Coerc
         (Ty::Text(_), C::Text { .. } | C::Enum { .. }) => Coerce::None,
         (_, C::Text { .. } | C::Enum { .. }) => Coerce::ToText,
         (Ty::Bytes, C::Bytes) => Coerce::None,
-        (Ty::Uuid, C::Bytes) if engine == Engine::Sqlite => Coerce::UuidToBytes,
+        (Ty::Uuid, C::Bytes) if engine == Engine::Sqlite || engine.is_mysql_family() => Coerce::UuidToBytes,
         (_, C::Bytes) => return mismatch(None),
         (Ty::Date, C::Date) | (Ty::Time, C::Time) | (Ty::Uuid, C::Uuid) => Coerce::None,
         (Ty::Timestamp, C::Timestamp) | (Ty::TimestampTz, C::TimestampTz) => Coerce::None,
@@ -141,9 +141,52 @@ fn pg_date_range() -> (i64, i64) {
 
 fn int_fits(i: i64, bits: u8) -> bool {
     match bits {
-        16 => i16::try_from(i).is_ok(),
-        32 => i32::try_from(i).is_ok(),
-        _ => true,
+        64 => true,
+        b => {
+            let half = 1i64 << (b - 1);
+            (-half..half).contains(&i)
+        }
+    }
+}
+
+/// The microsecond count whose sub-second part a precision limit applies to.
+fn micros_of_day(v: &Value) -> Option<i128> {
+    match v {
+        Value::Time(us) => Some(i128::from(*us)),
+        Value::Timestamp(Bounded::Finite(us)) | Value::TimestampTz(Bounded::Finite(us)) => Some(*us),
+        _ => None,
+    }
+}
+
+/// MySQL's and MariaDB's documented ranges (DATE, DATETIME, TIMESTAMP), and the values they cannot store at all.
+/// TIMESTAMP is checked against the 2038 limit for both, though MariaDB 11.5+ goes further: one rule, the safe one.
+fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
+    let day = |y, m, d| calendar::days_from_civil(y, m, d);
+    let at = |y, m, d, s: i128| calendar::compose(day(y, m, d), 0) + s * 1_000_000;
+    match (ty, v) {
+        (_, Value::Float(f)) if !f.is_finite() => Some("MySQL and MariaDB cannot store NaN or infinity"),
+        (_, Value::Decimal(Dec::NaN | Dec::Infinity | Dec::NegInfinity)) => {
+            Some("MySQL and MariaDB cannot store a NaN or infinite decimal")
+        }
+        (_, Value::Date(Bounded::Infinity | Bounded::NegInfinity))
+        | (_, Value::Timestamp(Bounded::Infinity | Bounded::NegInfinity))
+        | (_, Value::TimestampTz(Bounded::Infinity | Bounded::NegInfinity)) => {
+            Some("MySQL and MariaDB cannot store infinity")
+        }
+        (CanonicalType::Date, Value::Date(Bounded::Finite(d))) if *d < day(1000, 1, 1) || *d > day(9999, 12, 31) => {
+            Some("date outside DATE's range 1000-01-01 to 9999-12-31")
+        }
+        (CanonicalType::Timestamp, Value::Timestamp(Bounded::Finite(us)))
+            if *us < at(1000, 1, 1, 0) || *us >= at(10000, 1, 1, 0) =>
+        {
+            Some("timestamp outside DATETIME's range 1000-01-01 to 9999-12-31")
+        }
+        (CanonicalType::TimestampTz, Value::TimestampTz(Bounded::Finite(us)))
+            if *us < at(1970, 1, 1, 1) || *us >= at(2038, 1, 19, 3 * 3600 + 14 * 60 + 8) =>
+        {
+            Some("timestamp outside TIMESTAMP's range 1970-01-01 00:00:01 to 2038-01-19 03:14:07 UTC")
+        }
+        _ => None,
     }
 }
 
@@ -187,7 +230,42 @@ pub fn apply(v: Value, coerce: Coerce, col: &Column, engine: Engine) -> Result<V
         (c, v) => return fail(format!("internal: {c:?} applied to {}", v.type_name())),
     };
     let pg = engine == Engine::Postgres;
+    if let Some(digits) = col.fraction_digits
+        && let Some(us) = micros_of_day(&v)
+        && us % 10i128.pow(6 - u32::from(digits.min(6))) != 0
+    {
+        return fail(format!(
+            "value has more than {digits} fractional-second digits; storing it would round"
+        ));
+    }
+    if col.unsigned {
+        let negative = match &v {
+            Value::Int(i) => *i < 0,
+            Value::Decimal(Dec::Finite(d)) => d < &BigDecimal::from(0),
+            _ => false,
+        };
+        if negative {
+            return fail("negative value into an UNSIGNED column".into());
+        }
+        if let (CanonicalType::Int { bits }, Value::Int(i)) = (&col.ty, &v)
+            && *bits < 64
+            && *i >= 1i64 << bits
+        {
+            return fail(format!("value does not fit UNSIGNED Int{bits}"));
+        }
+        if let Value::Decimal(Dec::Finite(d)) = &v
+            && d > &BigDecimal::from(u64::MAX)
+        {
+            return fail("value does not fit BIGINT UNSIGNED".into());
+        }
+    }
+    if engine.is_mysql_family()
+        && let Some(why) = mysql_range(&col.ty, &v)
+    {
+        return fail(why.into());
+    }
     match (&col.ty, v) {
+        (CanonicalType::Int { .. }, v @ Value::Int(_)) if col.unsigned => Ok(v),
         (CanonicalType::Int { bits }, Value::Int(i)) if !int_fits(i, *bits) => {
             fail(format!("value does not fit Int{bits}"))
         }
@@ -276,6 +354,8 @@ mod tests {
             identity: None,
             generated: false,
             sequence: None,
+            unsigned: false,
+            fraction_digits: None,
         }
     }
 
@@ -457,5 +537,98 @@ mod tests {
         assert!(put(far.clone(), C::TimestampTz).unwrap_err().message.contains("range"));
         assert!(apply(far, Coerce::None, &col(C::TimestampTz, false), Engine::Sqlite).is_ok());
         assert!(put(Value::Null, C::Bool).unwrap_err().message.contains("NOT NULL"));
+    }
+
+    #[test]
+    fn widths_unsigned_precision_and_mysql_ranges() {
+        use CanonicalType as C;
+        let my = |v: Value, c: Column| apply(v, Coerce::None, &c, Engine::Mysql);
+        let int = |bits| col(C::Int { bits }, false);
+        assert!(my(Value::Int(127), int(8)).is_ok());
+        assert!(my(Value::Int(128), int(8)).is_err());
+        assert!(my(Value::Int(-8_388_608), int(24)).is_ok());
+        assert!(my(Value::Int(8_388_608), int(24)).is_err());
+        let unsigned = |bits| Column {
+            unsigned: true,
+            ..int(bits)
+        };
+        assert!(my(Value::Int(255), unsigned(8)).is_ok());
+        assert!(my(Value::Int(256), unsigned(8)).is_err());
+        assert!(
+            my(Value::Int(-1), unsigned(8))
+                .unwrap_err()
+                .message
+                .contains("UNSIGNED")
+        );
+        assert!(
+            my(Value::Int(4_294_967_295), unsigned(32)).is_ok(),
+            "INT UNSIGNED exceeds Int32"
+        );
+        let big = Column {
+            unsigned: true,
+            ..col(
+                C::Decimal {
+                    precision: Some(20),
+                    scale: Some(0),
+                },
+                false,
+            )
+        };
+        let dec = |s: &str| Value::Decimal(Dec::parse(s).unwrap());
+        assert!(my(dec("18446744073709551615"), big.clone()).is_ok());
+        assert!(my(dec("18446744073709551616"), big.clone()).is_err());
+        assert!(my(dec("-1"), big).is_err());
+
+        let ts = |y, m, d, us: i128| {
+            Value::Timestamp(Bounded::Finite(
+                calendar::compose(calendar::days_from_civil(y, m, d), 0) + us,
+            ))
+        };
+        let millis = Column {
+            fraction_digits: Some(3),
+            ..col(C::Timestamp, false)
+        };
+        assert!(my(ts(2024, 5, 1, 123_000), millis.clone()).is_ok());
+        let e = my(ts(2024, 5, 1, 123_400), millis.clone()).unwrap_err();
+        assert!(e.message.contains("would round"), "{}", e.message);
+        assert!(
+            apply(ts(1969, 12, 31, 999_001), Coerce::None, &millis, Engine::Postgres).is_err(),
+            "negative instants too"
+        );
+        let seconds = Column {
+            fraction_digits: Some(0),
+            ..col(C::Time, false)
+        };
+        assert!(my(Value::Time(1_000_000), seconds.clone()).is_ok());
+        assert!(my(Value::Time(1_000_001), seconds).is_err());
+
+        assert!(my(ts(999, 12, 31, 0), col(C::Timestamp, false)).is_err());
+        assert!(my(ts(9999, 12, 31, 86_399_999_999), col(C::Timestamp, false)).is_ok());
+        let tz = |y, m, d, us: i128| {
+            Value::TimestampTz(Bounded::Finite(
+                calendar::compose(calendar::days_from_civil(y, m, d), 0) + us,
+            ))
+        };
+        assert!(my(tz(1970, 1, 1, 0), col(C::TimestampTz, false)).is_err());
+        assert!(my(tz(2038, 1, 19, 11_647_999_999), col(C::TimestampTz, false)).is_ok());
+        assert!(my(tz(2038, 1, 19, 11_648_000_000), col(C::TimestampTz, false)).is_err());
+        assert!(
+            apply(
+                tz(2038, 1, 19, 11_648_000_000),
+                Coerce::None,
+                &col(C::TimestampTz, false),
+                Engine::Postgres
+            )
+            .is_ok()
+        );
+        assert!(my(Value::Float(f64::NAN), col(C::Float { bits: 64 }, false)).is_err());
+        assert!(my(Value::Date(Bounded::Infinity), col(C::Date, false)).is_err());
+        assert!(
+            my(
+                Value::Date(Bounded::Finite(calendar::days_from_civil(999, 1, 1))),
+                col(C::Date, false)
+            )
+            .is_err()
+        );
     }
 }
