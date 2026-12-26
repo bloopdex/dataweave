@@ -93,6 +93,30 @@ instead, and CI sets every one, so a missing database never passes silently.
 | Redis, Valkey | `WEFTCHECK_REDIS_BIN` / `WEFTCHECK_VALKEY_BIN` (the directory holding `redis-server` / `valkey-server`), `WEFTCHECK_REQUIRE_REDIS=1` / `WEFTCHECK_REQUIRE_VALKEY=1` | a standalone server per test in a temporary directory, without persistence, on two loopback ports: plaintext, and TLS with a certificate from its own CA. The `default` user has a fixed throwaway test password (as in the other test kits) and does setup; tests connect as `weft`, an ACL user with only the destination rules of docs/connectors/redis.md. The start waits at most 30 s for `PING`, fails with the log tail if the server exits, and shuts it down with `SHUTDOWN NOSAVE` (then kills it) afterwards. CI builds Redis 8.12.2 from the release tarball (SHA-256 checked against redis/redis-hashes, `make -C src BUILD_TLS=yes`: the server only, without the bundled modules) and downloads the official Valkey 9.2.2 build (SHA-256 checked); neither has a Windows build. |
 | YugabyteDB (evaluation only) | `WEFTCHECK_YB_URL` (`user@host:port`), `WEFTCHECK_REQUIRE_YB=1` | an existing server only: CI starts `yugabytedb/yugabyte:2026.1.3.3-b3`, pinned by digest, one node with `yugabyted`, on Linux. `crates/weftcheck-connectors/tests/yugabyte.rs` waits at most 180 s for a YSQL session, then prints one `finding:` line per check (ADR-013); it is not evidence for a supported path. |
 
+### `ci/engines.sh`
+
+The script runs the same tests engine by engine; it does not replace `cargo test --workspace`, which CI runs. Use
+it with Git Bash on Windows.
+
+| Command | What it does |
+|---|---|
+| `ci/engines.sh list [--porcelain]` | Each engine, whether this machine is configured for it, the platforms it runs on, and the variables that configure it. YugabyteDB is listed as `evaluation`, not as an engine. |
+| `ci/engines.sh ci` | The engines each CI job requires, read from the `WEFTCHECK_REQUIRE_*` variables in `.github/workflows/ci.yml`. |
+| `ci/engines.sh run ENGINE...` | Runs those engines' test targets, then the cross-engine matrix, with their `REQUIRE` variables set. A missing engine fails before cargo starts. |
+| `ci/engines.sh available [--require ENGINE]...` | Runs every configured engine and prints `SKIP:` for each of the others. A `--require`d engine that is missing fails. |
+
+- **Exit codes:** 0 when every test that ran passed; 1 when a test failed; 2 when a required engine is not
+  configured; 64 for a usage error.
+- **Covered:** the summary lists as covered only the engines that ran with `REQUIRE` set. A missing server would
+  have failed those tests, not skipped them.
+- **Not covered:** the summary lists every `SKIPPED` line separately, so skips are never counted as coverage.
+  These are tests of other engines in the same packages, or matrix paths to unconfigured engines.
+- **MySQL and MariaDB** share `WEFTCHECK_REQUIRE_MYSQL`, so the script runs either one only when both are
+  configured.
+- **Script tests:** `weftcheck-connectors/tests/engines_script.rs` checks that the script's table is
+  `Engine::ALL`, plus the YugabyteDB evaluation. It also checks the detection, the exit codes, and that a missing
+  required engine stops the run before any test. CI runs it on Linux and Windows, and runs `shellcheck`.
+
 Per-connector suites:
 - `weftcheck-cli/tests/cockroach.rs`, through the real binary, covers:
   - discovery of CockroachDB types and hidden columns;
