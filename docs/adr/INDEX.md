@@ -12,3 +12,5 @@
 | [008](008-no-ddl-no-destructive-statements.md) | No DDL, no destructive statements | accepted |
 | [009](009-connector-registry-and-tested-matrix.md) | One connector contract, a registry, a tested compatibility matrix | accepted |
 | [010](010-one-server-process-same-core.md) | One server process on the same core; state in SQLite; sealed credentials | accepted |
+| [011](011-engine-descriptors-and-capabilities.md) | Engine descriptors and declared capabilities | accepted |
+| [012](012-explicit-mapping-for-non-relational-engines.md) | Explicit mappings for document and key-value engines | accepted |

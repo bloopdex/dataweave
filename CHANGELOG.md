@@ -8,6 +8,22 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ## Unreleased
 
+### Added
+- Engine descriptors (ADR-011): each engine declares its family, roles, addressing, authentication, capabilities,
+  value rules, least privileges, mapping and limitations. The spec loader, the planner, the CLI and the API read
+  them instead of matching on engine names.
+- `weftcheck connectors ENGINE` describes one engine; `weftcheck connectors SOURCE DESTINATION` checks a path and
+  exits 1 with the reason if it is refused.
+- `GET /api/v1/connectors` and `weftcheck connectors --json` add `engines` (with capabilities), `candidates`
+  (evaluated engines that are not implemented, with the reason) and a `status` and `notes` on each path. The
+  change is additive.
+- E009: an invariant on an engine that cannot run invariant queries is refused when the spec loads.
+
+### Changed
+- E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example
+  `oracle`), instead of reporting it as unknown.
+- E003 says which destinations the source can migrate to.
+
 ## 2.0.0 — 2026-12-26
 
 ### Added

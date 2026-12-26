@@ -1,7 +1,9 @@
 //! The compatibility matrix: the source → destination paths Weftcheck accepts. A path is listed only when a
-//! complete migrate-and-verify workflow for it is tested against real servers (docs/2.0/compatibility.md);
-//! two connectors existing is not enough. Spec loading refuses any other pair (E003).
+//! complete migrate-and-verify workflow for it — including verification catching a deliberate corruption — is
+//! tested against real servers (docs/compatibility.md); two connectors existing is not enough. Spec loading refuses
+//! any other pair (E003), saying why.
 
+use crate::engines::Support;
 use crate::model::Engine;
 
 /// A supported path and the test that demonstrates it end to end.
@@ -9,15 +11,21 @@ use crate::model::Engine;
 pub struct Path {
     pub source: Engine,
     pub destination: Engine,
+    /// `Supported` or `Limited`: nothing else is listed.
+    pub status: Support,
     /// `crate::test_file::test_name` of the workflow test run against both real servers.
     pub evidence: &'static str,
+    /// What the path does not preserve or check (`Limited` paths), in addition to each engine's own limitations.
+    pub notes: &'static [&'static str],
 }
 
 const fn p(source: Engine, destination: Engine, evidence: &'static str) -> Path {
     Path {
         source,
         destination,
+        status: Support::Supported,
         evidence,
+        notes: &[],
     }
 }
 
@@ -66,17 +74,101 @@ pub fn path(source: Engine, destination: Engine) -> Option<&'static Path> {
         .find(|p| p.source == source && p.destination == destination)
 }
 
-/// `Ok` for a listed path; otherwise why it is refused.
-pub fn check(source: Engine, destination: Engine) -> Result<(), &'static str> {
+/// `Ok` for a listed path; otherwise why it is refused and what is possible instead.
+pub fn check(source: Engine, destination: Engine) -> Result<(), String> {
+    let names = |v: Vec<Engine>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>().join(", ");
     if path(source, destination).is_some() {
         Ok(())
     } else if !sources().contains(&source) {
-        Err("this engine is not supported as a source")
+        Err(format!("{source} cannot be read from (sources: {})", names(sources())))
     } else if !destinations().contains(&destination) {
-        Err("this engine is not supported as a destination")
+        Err(format!(
+            "{destination} cannot be written to (destinations: {})",
+            names(destinations())
+        ))
     } else {
-        Err("no tested workflow covers this pair")
+        let reach: Vec<Engine> = MATRIX
+            .iter()
+            .filter(|p| p.source == source)
+            .map(|p| p.destination)
+            .collect();
+        Err(format!(
+            "no tested workflow covers this pair; {source} migrates to: {}",
+            names(reach)
+        ))
     }
+}
+
+/// The `weftcheck.connectors/v1` document: implemented engines with their declared capabilities, the evaluated
+/// candidates and the tested paths. `weftcheck connectors --json` and `GET /api/v1/connectors` both return it.
+/// (Format v1 grew additively in 3.0: `engines`, `candidates`, and `status`/`notes` on paths.)
+pub fn document() -> serde_json::Value {
+    use crate::engines::{Addressing, CANDIDATES, Snapshot};
+    use serde_json::json;
+    let names = |v: Vec<Engine>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+    let engines: Vec<_> = Engine::ALL
+        .iter()
+        .map(|e| {
+            let d = e.descriptor();
+            let c = d.capabilities;
+            let addressing = match d.addressing {
+                Addressing::Server {
+                    schemes, default_port, ..
+                } => json!({"kind": "server", "url": format!("{}user@host:{default_port}/database", schemes[0]), "schemes": schemes}),
+                Addressing::File => json!({"kind": "file"}),
+            };
+            json!({
+                "name": d.name,
+                "display": d.display,
+                "family": d.family.as_str(),
+                "connector": d.connector,
+                "connector_version": crate::VERSION,
+                "tested_versions": d.tested_versions,
+                "source": d.source.as_str(),
+                "destination": d.destination.as_str(),
+                "addressing": addressing,
+                "auth": d.auth.iter().map(|a| a.as_str()).collect::<Vec<_>>(),
+                "capabilities": {
+                    "catalog_discovery": c.catalog_discovery,
+                    "foreign_keys": c.foreign_keys,
+                    "transactional_batches": c.transactional_batches,
+                    "snapshot": match c.snapshot { Snapshot::Consistent => "consistent".to_string(), Snapshot::Bounded(n) => format!("bounded: {n}") },
+                    "invariant_queries": c.invariant_queries,
+                    "resume": c.resume,
+                    "exclusive_lock": c.exclusive_lock,
+                    "tls": c.tls,
+                },
+                "privileges": {"source": d.source_privileges, "destination": d.destination_privileges},
+                "mapping": d.mapping,
+                "limitations": d.limitations,
+            })
+        })
+        .collect();
+    let candidates: Vec<_> = CANDIDATES
+        .iter()
+        .map(|c| json!({"name": c.name, "display": c.display, "family": c.family.as_str(), "status": c.status.as_str(), "reason": c.reason}))
+        .collect();
+    let paths: Vec<_> = MATRIX
+        .iter()
+        .map(|p| {
+            json!({
+                "source": p.source.to_string(),
+                "destination": p.destination.to_string(),
+                "status": p.status.as_str(),
+                "evidence": p.evidence,
+                "notes": p.notes,
+            })
+        })
+        .collect();
+    json!({
+        "format": "weftcheck.connectors/v1",
+        "version": crate::VERSION,
+        "sources": names(sources()),
+        "destinations": names(destinations()),
+        "engines": engines,
+        "candidates": candidates,
+        "paths": paths,
+    })
 }
 
 #[cfg(test)]
@@ -95,5 +187,17 @@ mod tests {
             );
         }
         assert!(check(Postgres, Postgres).is_ok());
+        for p in MATRIX {
+            assert!(p.status.runnable(), "{p:?}: only tested statuses are listed");
+            assert!(
+                p.status == Support::Supported || !p.notes.is_empty(),
+                "{p:?}: a limited path says why"
+            );
+            let (s, d) = (p.source.descriptor(), p.destination.descriptor());
+            assert!(
+                s.source.runnable() && d.destination.runnable(),
+                "{p:?}: both roles must be available"
+            );
+        }
     }
 }

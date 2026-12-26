@@ -99,7 +99,7 @@ pub fn assignment(from: &TypeInfo, col: &Column, engine: Engine) -> Result<Coerc
         (Ty::Text(_), C::Text { .. } | C::Enum { .. }) => Coerce::None,
         (_, C::Text { .. } | C::Enum { .. }) => Coerce::ToText,
         (Ty::Bytes, C::Bytes) => Coerce::None,
-        (Ty::Uuid, C::Bytes) if engine == Engine::Sqlite || engine.is_mysql_family() => Coerce::UuidToBytes,
+        (Ty::Uuid, C::Bytes) if engine.descriptor().rules.uuid_as_bytes => Coerce::UuidToBytes,
         (_, C::Bytes) => return mismatch(None),
         (Ty::Date, C::Date) | (Ty::Time, C::Time) | (Ty::Uuid, C::Uuid) => Coerce::None,
         (Ty::Timestamp, C::Timestamp) | (Ty::TimestampTz, C::TimestampTz) => Coerce::None,
@@ -123,22 +123,6 @@ pub fn assignment(from: &TypeInfo, col: &Column, engine: Engine) -> Result<Coerc
     })
 }
 
-/// PostgreSQL's timestamp range: 4714-11-24 BC 00:00 to 294276-12-31 24:00 (exclusive), in µs since 1970.
-fn pg_timestamp_range() -> (i128, i128) {
-    (
-        calendar::compose(calendar::days_from_civil(-4713, 11, 24), 0),
-        calendar::compose(calendar::days_from_civil(294277, 1, 1), 0),
-    )
-}
-
-/// PostgreSQL's date range: 4714-11-24 BC to 5874897-12-31.
-fn pg_date_range() -> (i64, i64) {
-    (
-        calendar::days_from_civil(-4713, 11, 24),
-        calendar::days_from_civil(5874897, 12, 31),
-    )
-}
-
 fn int_fits(i: i64, bits: u8) -> bool {
     match bits {
         64 => true,
@@ -154,38 +138,6 @@ fn micros_of_day(v: &Value) -> Option<i128> {
     match v {
         Value::Time(us) => Some(i128::from(*us)),
         Value::Timestamp(Bounded::Finite(us)) | Value::TimestampTz(Bounded::Finite(us)) => Some(*us),
-        _ => None,
-    }
-}
-
-/// MySQL's and MariaDB's documented ranges (DATE, DATETIME, TIMESTAMP), and the values they cannot store at all.
-/// TIMESTAMP is checked against the 2038 limit for both, though MariaDB 11.5+ goes further: one rule, the safe one.
-fn mysql_range(ty: &CanonicalType, v: &Value) -> Option<&'static str> {
-    let day = |y, m, d| calendar::days_from_civil(y, m, d);
-    let at = |y, m, d, s: i128| calendar::compose(day(y, m, d), 0) + s * 1_000_000;
-    match (ty, v) {
-        (_, Value::Float(f)) if !f.is_finite() => Some("MySQL and MariaDB cannot store NaN or infinity"),
-        (_, Value::Decimal(Dec::NaN | Dec::Infinity | Dec::NegInfinity)) => {
-            Some("MySQL and MariaDB cannot store a NaN or infinite decimal")
-        }
-        (_, Value::Date(Bounded::Infinity | Bounded::NegInfinity))
-        | (_, Value::Timestamp(Bounded::Infinity | Bounded::NegInfinity))
-        | (_, Value::TimestampTz(Bounded::Infinity | Bounded::NegInfinity)) => {
-            Some("MySQL and MariaDB cannot store infinity")
-        }
-        (CanonicalType::Date, Value::Date(Bounded::Finite(d))) if *d < day(1000, 1, 1) || *d > day(9999, 12, 31) => {
-            Some("date outside DATE's range 1000-01-01 to 9999-12-31")
-        }
-        (CanonicalType::Timestamp, Value::Timestamp(Bounded::Finite(us)))
-            if *us < at(1000, 1, 1, 0) || *us >= at(10000, 1, 1, 0) =>
-        {
-            Some("timestamp outside DATETIME's range 1000-01-01 to 9999-12-31")
-        }
-        (CanonicalType::TimestampTz, Value::TimestampTz(Bounded::Finite(us)))
-            if *us < at(1970, 1, 1, 1) || *us >= at(2038, 1, 19, 3 * 3600 + 14 * 60 + 8) =>
-        {
-            Some("timestamp outside TIMESTAMP's range 1970-01-01 00:00:01 to 2038-01-19 03:14:07 UTC")
-        }
         _ => None,
     }
 }
@@ -229,7 +181,7 @@ pub fn apply(v: Value, coerce: Coerce, col: &Column, engine: Engine) -> Result<V
         (Coerce::UuidToBytes, Value::Uuid(u)) => Value::Bytes(u.to_vec()),
         (c, v) => return fail(format!("internal: {c:?} applied to {}", v.type_name())),
     };
-    let pg = engine == Engine::Postgres;
+    let rules = engine.descriptor().rules;
     if let Some(digits) = col.fraction_digits
         && let Some(us) = micros_of_day(&v)
         && us % 10i128.pow(6 - u32::from(digits.min(6))) != 0
@@ -259,8 +211,8 @@ pub fn apply(v: Value, coerce: Coerce, col: &Column, engine: Engine) -> Result<V
             return fail("value does not fit BIGINT UNSIGNED".into());
         }
     }
-    if engine.is_mysql_family()
-        && let Some(why) = mysql_range(&col.ty, &v)
+    if let Some(range) = rules.range
+        && let Some(why) = range(col, &v)
     {
         return fail(why.into());
     }
@@ -280,8 +232,8 @@ pub fn apply(v: Value, coerce: Coerce, col: &Column, engine: Engine) -> Result<V
             {
                 return fail(format!("text longer than {n} characters"));
             }
-            if pg && t.contains('\0') {
-                return fail("text contains a NUL character, which PostgreSQL cannot store".into());
+            if rules.text_refuses_nul && t.contains('\0') {
+                return fail("text contains a NUL character, which this engine cannot store".into());
             }
             Ok(Value::Text(t))
         }
@@ -314,28 +266,6 @@ pub fn apply(v: Value, coerce: Coerce, col: &Column, engine: Engine) -> Result<V
             }
             _ => Ok(Value::Decimal(d)),
         },
-        (
-            CanonicalType::Timestamp | CanonicalType::TimestampTz,
-            v @ (Value::Timestamp(Bounded::Finite(_)) | Value::TimestampTz(Bounded::Finite(_))),
-        ) if pg => {
-            let (Value::Timestamp(Bounded::Finite(us)) | Value::TimestampTz(Bounded::Finite(us))) = v else {
-                unreachable!()
-            };
-            let (lo, hi) = pg_timestamp_range();
-            if us < lo || us >= hi {
-                fail("timestamp outside PostgreSQL's range".into())
-            } else {
-                Ok(v)
-            }
-        }
-        (CanonicalType::Date, Value::Date(Bounded::Finite(d))) if pg => {
-            let (lo, hi) = pg_date_range();
-            if d < lo || d > hi {
-                fail("date outside PostgreSQL's range".into())
-            } else {
-                Ok(Value::Date(Bounded::Finite(d)))
-            }
-        }
         (_, v) => Ok(v),
     }
 }

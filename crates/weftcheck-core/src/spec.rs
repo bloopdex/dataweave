@@ -1,5 +1,6 @@
 //! Specification files (docs/spec-language.md §1–2): strict TOML, located diagnostics, every error reported.
 
+use crate::engines::{Addressing, Ledger};
 use crate::error::{Diagnostic, Error, Result};
 use crate::model::Engine;
 use serde::Deserialize;
@@ -46,10 +47,10 @@ impl ServerUrl {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
-    Postgres(ServerUrl),
-    /// A MySQL or MariaDB server.
-    Mysql(ServerUrl),
-    SqliteFile(PathBuf),
+    /// A database server, addressed by URL (`Addressing::Server`).
+    Server(ServerUrl),
+    /// A database file (`Addressing::File`).
+    File(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +71,21 @@ pub struct Endpoint {
 impl Endpoint {
     /// A description safe to print and store: never contains a password.
     pub fn describe(&self) -> String {
-        match &self.location {
-            Location::Postgres(u) => format!(
-                "postgres://{}@{}:{}/{} (schema {})",
-                u.user, u.host, u.port, u.database, self.schema
+        match (&self.location, self.engine.descriptor().addressing) {
+            (
+                Location::Server(u),
+                Addressing::Server {
+                    schema_is_database: true,
+                    ..
+                },
+            ) => {
+                format!("{}://{}@{}:{}/{}", self.engine, u.user, u.host, u.port, self.schema)
+            }
+            (Location::Server(u), _) => format!(
+                "{}://{}@{}:{}/{} (schema {})",
+                self.engine, u.user, u.host, u.port, u.database, self.schema
             ),
-            Location::Mysql(u) => format!("{}://{}@{}:{}/{}", self.engine, u.user, u.host, u.port, self.schema),
-            Location::SqliteFile(p) => format!("sqlite:{}", p.display()),
+            (Location::File(p), _) => format!("{}:{}", self.engine, p.display()),
         }
     }
 
@@ -439,6 +448,23 @@ pub fn parse(text: &str, base: Option<&Path>) -> Result<Spec> {
                     None,
                 );
             }
+            let sides = [
+                (r.source.is_some(), source.as_ref()),
+                (true, destination.as_ref()),
+            ];
+            for (used, ep) in sides {
+                if let Some(ep) = ep
+                    && used
+                    && !ep.engine.descriptor().capabilities.invariant_queries
+                {
+                    cx.err(
+                        "E009",
+                        i.span().start,
+                        format!("invariant {:?}: {} cannot run invariant queries", r.name.get_ref(), ep.engine),
+                        Some("compare aggregates another way, or remove the invariant: verification still compares every row"),
+                    );
+                }
+            }
             Invariant {
                 name: r.name.get_ref().clone(),
                 source: r.source.clone(),
@@ -488,26 +514,17 @@ pub fn parse_endpoint(text: &str, base: Option<&Path>) -> Result<Endpoint> {
 
 fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Path>) -> Option<Endpoint> {
     let r = e.get_ref();
-    let engine = match r.engine.get_ref().as_str() {
-        "postgres" => Engine::Postgres,
-        "sqlite" => Engine::Sqlite,
-        "mysql" => Engine::Mysql,
-        "mariadb" => Engine::Mariadb,
-        other => {
-            cx.err(
-                "E010",
-                r.engine.span().start,
-                format!("unknown engine {other:?}"),
-                Some("postgres, mysql, mariadb or sqlite"),
-            );
-            return None;
-        }
+    let Some(engine) = Engine::from_name(r.engine.get_ref()) else {
+        cx.err(
+            "E010",
+            r.engine.span().start,
+            crate::engines::refusal(r.engine.get_ref()),
+            None,
+        );
+        return None;
     };
-    let mut schema = r
-        .schema
-        .as_ref()
-        .map(|s| s.get_ref().clone())
-        .unwrap_or_else(|| "public".into());
+    let name = engine.descriptor().name;
+    let mut schema = r.schema.as_ref().map(|s| s.get_ref().clone());
     let ledger_schema = r
         .ledger_schema
         .as_ref()
@@ -524,59 +541,44 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
             );
         }
     }
-    let location = match engine {
-        Engine::Postgres => {
+    let location = match engine.descriptor().addressing {
+        Addressing::Server {
+            schemes,
+            default_port,
+            schema_is_database,
+            default_schema,
+            ledger,
+        } => {
             if let Some(p) = &r.path {
                 cx.err(
                     "E012",
                     p.span().start,
-                    format!("{side}: `path` is for sqlite; postgres uses `url`"),
+                    format!("{side}: `path` is for file databases; {name} uses `url`"),
                     None,
                 );
             }
-            let Some(u) = &r.url else {
-                cx.err("E012", e.span().start, format!("{side}: postgres needs `url`"), None);
-                return None;
-            };
-            match parse_pg_url(u.get_ref()) {
-                Ok(url) => Location::Postgres(url),
-                Err(msg) => {
-                    let hint = msg
-                        .contains("password")
-                        .then_some("put the password in an environment variable and name it with password_env");
-                    cx.err("E013", u.span().start, format!("{side}: {msg}"), hint);
-                    return None;
-                }
-            }
-        }
-        Engine::Mysql | Engine::Mariadb => {
-            if let Some(p) = &r.path {
-                cx.err(
-                    "E012",
-                    p.span().start,
-                    format!("{side}: `path` is for sqlite; {engine} uses `url`"),
-                    None,
-                );
-            }
-            if let Some(l) = &r.ledger_schema {
+            if let (Ledger::DestinationSchema, Some(l)) = (ledger, &r.ledger_schema) {
                 cx.err(
                     "E012",
                     l.span().start,
-                    format!("{side}: {engine} keeps the ledger in the destination schema (tables weftcheck_*)"),
+                    format!("{side}: {name} keeps the ledger in the destination schema (tables weftcheck_*)"),
                     Some("remove ledger_schema: on a server with many databases a shared ledger would mix runs"),
                 );
             }
             let Some(u) = &r.url else {
-                cx.err("E012", e.span().start, format!("{side}: {engine} needs `url`"), None);
+                cx.err("E012", e.span().start, format!("{side}: {name} needs `url`"), None);
                 return None;
             };
-            match parse_server_url(u.get_ref(), &["mysql://", "mariadb://"], 3306) {
+            match parse_server_url(u.get_ref(), schemes, default_port) {
                 Ok(url) => {
-                    // In MySQL a schema is a database: the URL's database is the default schema.
-                    if r.schema.is_none() {
-                        schema = url.database.clone();
+                    if schema.is_none() {
+                        schema = Some(if schema_is_database {
+                            url.database.clone()
+                        } else {
+                            default_schema.to_string()
+                        });
                     }
-                    Location::Mysql(url)
+                    Location::Server(url)
                 }
                 Err(msg) => {
                     let hint = msg
@@ -587,7 +589,7 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
                 }
             }
         }
-        Engine::Sqlite => {
+        Addressing::File => {
             if r.url.is_some()
                 || r.tls.is_some()
                 || r.ca_file.is_some()
@@ -598,22 +600,24 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
                 cx.err(
                     "E012",
                     e.span().start,
-                    format!("{side}: sqlite takes only `engine` and `path`"),
+                    format!("{side}: {name} takes only `engine` and `path`"),
                     None,
                 );
             }
             let Some(p) = &r.path else {
-                cx.err("E012", e.span().start, format!("{side}: sqlite needs `path`"), None);
+                cx.err("E012", e.span().start, format!("{side}: {name} needs `path`"), None);
                 return None;
             };
             let pb = PathBuf::from(p.get_ref());
-            Location::SqliteFile(if pb.is_relative() {
+            schema = Some("main".into());
+            Location::File(if pb.is_relative() {
                 base.map(|b| b.join(&pb)).unwrap_or(pb)
             } else {
                 pb
             })
         }
     };
+    let schema = schema.unwrap_or_default();
     let tls = match (&r.tls, &location) {
         (Some(t), _) => match t.get_ref().as_str() {
             "disable" => TlsMode::Disable,
@@ -629,9 +633,9 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
                 TlsMode::VerifyFull
             }
         },
-        (None, Location::Postgres(u) | Location::Mysql(u)) if u.is_loopback() => TlsMode::Disable,
-        (None, Location::Postgres(_) | Location::Mysql(_)) => TlsMode::VerifyFull,
-        (None, Location::SqliteFile(_)) => TlsMode::Disable,
+        (None, Location::Server(u)) if u.is_loopback() => TlsMode::Disable,
+        (None, Location::Server(_)) => TlsMode::VerifyFull,
+        (None, Location::File(_)) => TlsMode::Disable,
     };
     let ca_file = r.ca_file.as_ref().map(|c| {
         if tls != TlsMode::VerifyFull {
@@ -753,7 +757,7 @@ email = "lower(email)"
         assert_eq!(s.source.schema, "shop", "a MySQL schema is the URL's database");
         assert_eq!(s.source.tls, TlsMode::Disable);
         assert_eq!(s.destination.tls, TlsMode::VerifyFull);
-        let Location::Mysql(u) = &s.destination.location else {
+        let Location::Server(u) = &s.destination.location else {
             panic!()
         };
         assert_eq!((u.port, u.database.as_str()), (3307, "shop_v2"));
@@ -876,6 +880,12 @@ email = "lower(email)"
         let e = parse(&text, None).unwrap_err();
         let codes: Vec<_> = e.diagnostics.iter().map(|d| d.code).collect();
         assert_eq!(codes, vec!["E002", "E010"]);
+        // An evaluated but unimplemented engine is refused with its reason, not as unknown.
+        assert!(
+            e.diagnostics[1].message.contains("Oracle Database is planned: "),
+            "{}",
+            e.diagnostics[1].message
+        );
         assert!(e.diagnostics.iter().all(|d| d.location.is_some()));
     }
 
@@ -924,7 +934,7 @@ email = "lower(email)"
         let s = parse(&text, Some(Path::new("/specs"))).unwrap();
         assert_eq!(
             s.destination.location,
-            Location::SqliteFile(Path::new("/specs").join("out/shop.db"))
+            Location::File(Path::new("/specs").join("out/shop.db"))
         );
     }
 

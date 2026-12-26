@@ -28,6 +28,7 @@ weftcheck history migrate.toml       # runs, batches, rejects and verification o
 | `run <spec> [--no-verify] [--report FILE] [--json]` | Starts a run, or resumes the latest incomplete run of the same spec, then verifies it. `--no-verify` copies only. `--report` writes the verification report. `--json` prints the report (or, with `--no-verify`, the run summary) on stdout. | target tables, ledger |
 | `verify <spec> [--run ID] [--report FILE] [--json]` | Verifies the latest completed run of this spec, or run `ID`. | a verification record in the ledger |
 | `history <spec> [--json]` | Lists runs: status (`completed`, `incomplete`, `abandoned`), last verification, batches, written rows, rejected keys. | nothing |
+| `connectors [ENGINE [DESTINATION]] [--json]` | Without arguments: the engines with their source and destination support, the tested matrix, and the engines that are not available, with the reason. With one engine: its capabilities, authentication, least privileges, mapping, limitations and reachable engines. With two: whether that path is supported (exit 1 and the reason if it is refused). `--json` prints the `weftcheck.connectors/v1` document. | nothing |
 | `abandon <spec> --run ID` | Gives up an incomplete run so that a new run can start. Rows already written stay; nothing is deleted. | a ledger event |
 
 ## Global options

@@ -108,7 +108,7 @@ unless a row says otherwise.
 |---|---|---|
 | `GET /overview` | viewer | Counts, 30-day job outcomes, rows written, 14-day daily series, recent jobs, next schedule |
 | `GET /system` | viewer | Version, uptime, job slots, state database size |
-| `GET /connectors` | none | The tested compatibility matrix (same as `weftcheck connectors --json`) |
+| `GET /connectors` | none | Engines with their declared capabilities, the evaluated candidates and the tested matrix (same as `weftcheck connectors --json`, format `weftcheck.connectors/v1`) |
 | `GET /audit` | admin | The audit log, paginated |
 | `GET /settings` | admin | Effective settings and transport; HTTPS is reported only as far as the server knows it |
 | `GET /backup` | admin | Connections without passwords, migrations and schedules |
