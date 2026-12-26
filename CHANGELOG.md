@@ -74,6 +74,15 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   YugabyteDB, the advisory lock and snapshot reads all pass. YugabyteDB is not registered in 3.0: registration
   needs crash/resume, TLS, least-privilege and matrix evidence, and must handle hash-sharded keys and read restarts.
   Naming it in a spec is still refused with the reason (E010).
+- W103 and `key_mapping` in `weftcheck.plan/v1` (ADR-014): the planner proves each target's destination key a
+  one-to-one function of the source key, or warns before the run that two source rows could share a key (a
+  transformation such as `lower()`, a key that leaves out source key columns, or a MySQL, MariaDB, TiDB or SQL
+  Server text key, whose collation can equate distinct values).
+
+### Fixed
+- Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"
+  check, so the second write replaced or merged into the first. The batch is now refused before anything is sent.
+  With the 3.0 expression language a key can only be copied unchanged, so no released mapping could produce this.
 
 ### Changed
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example

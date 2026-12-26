@@ -129,6 +129,10 @@ pub struct ValueRules {
     pub uuid_as_bytes: bool,
     /// Text cannot contain NUL characters.
     pub text_refuses_nul: bool,
+    /// Text and binary key columns compare byte for byte (with the default collation), so distinct values are
+    /// distinct keys. False where collations may ignore case or trailing spaces, or `BINARY(n)` pads values: two
+    /// distinct source keys can then be one destination key (see `plan::KeyMapping`).
+    pub binary_key_equality: bool,
     pub range: Option<RangeCheck>,
 }
 
@@ -250,6 +254,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: false,
             text_refuses_nul: true,
+            binary_key_equality: true,
             range: Some(|c, v| pg_range(&c.ty, v)),
         },
         source_privileges: "CONNECT; USAGE on the schema; SELECT on the mapped tables",
@@ -281,6 +286,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: false,
             range: Some(|c, v| mysql_range(&c.ty, v)),
         },
         source_privileges: "SELECT on the mapped tables",
@@ -313,6 +319,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: false,
             range: Some(|c, v| mysql_range(&c.ty, v)),
         },
         source_privileges: "SELECT on the mapped tables",
@@ -339,6 +346,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: true,
             range: None,
         },
         source_privileges: "read access to the file",
@@ -375,6 +383,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: false,
             text_refuses_nul: false,
+            binary_key_equality: true,
             range: Some(|c, v| pg_range(&c.ty, v)),
         },
         source_privileges: "CONNECT on the database; USAGE on the schema; SELECT on the mapped tables",
@@ -415,6 +424,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: false,
             range: Some(|c, v| mysql_range(&c.ty, v)),
         },
         source_privileges: "SELECT on the mapped tables (TiDB cannot mark a session read-only: grant nothing more)",
@@ -455,6 +465,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: false,
             text_refuses_nul: false,
+            binary_key_equality: false,
             range: Some(mssql_range),
         },
         source_privileges: "CONNECT; SELECT on the mapped tables (SQL Server cannot mark a session read-only: grant \
@@ -503,6 +514,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: true,
             range: Some(mongodb_range),
         },
         source_privileges: "the read role on the database (find and listCollections)",
@@ -588,6 +600,7 @@ const fn key_value(
         rules: ValueRules {
             uuid_as_bytes: true,
             text_refuses_nul: false,
+            binary_key_equality: true,
             range: Some(redis_range),
         },
         source_privileges: "an ACL user with +@read +info +select on the keyspaces' key patterns (~prefix*); \

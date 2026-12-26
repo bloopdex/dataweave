@@ -61,6 +61,7 @@ Warnings do not stop a run. They are printed by `check`, `plan` and `run` and ap
 |---|---|
 | W101 | a source foreign key points to a table no target migrates: those references may dangle in the destination |
 | W102 | an identity column is assigned: the values are written, but the sequence is not advanced; set it afterwards |
+| W103 | a destination key is not provably a one-to-one function of the source key (a transformation such as `lower()`, a key that leaves out source key columns, or a destination that compares text keys by collation): two source rows could get one key. The destination refuses the second without overwriting, and the run stops at that batch with nothing of it written |
 
 ## Runtime errors
 

@@ -27,6 +27,10 @@ pub fn plan(p: &Plan) -> Json {
                 })).collect::<Vec<_>>(),
                 "unassigned": t.unassigned.iter().map(|(n, why)| json!({"name": n, "reason": why})).collect::<Vec<_>>(),
                 "overriding_system_value": t.overriding_system_value,
+                "key_mapping": match &t.key_mapping {
+                    crate::plan::KeyMapping::OneToOne => json!({"one_to_one": true}),
+                    crate::plan::KeyMapping::Unproven(why) => json!({"one_to_one": false, "reason": why}),
+                },
             })
         })
         .collect();

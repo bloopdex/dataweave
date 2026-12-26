@@ -160,6 +160,10 @@ shrink any TTL, so verification compares expiry times exactly: the tolerance is 
   2. checks that **none** of the batch's keys exists: Weftcheck never overwrites. If one does, nothing of the batch
      is written and the run stops with *a key of this batch already exists in the destination*. The key name is
      not shown;
+     Before the script is sent, two rows of the batch with the same destination key are refused the same way (they
+     would both pass the check, and the second write would replace or merge into the first). With the current
+     expression language `key` can only be copied unchanged, so the planner proves keys one-to-one; a source key is
+     unique, and keyspace prefixes cannot overlap (E015), so keys of different targets cannot meet either;
   3. writes each key (`SET`, `HSET`, `RPUSH`, `SADD`, `ZADD`, `XADD`/`XDEL`/`XSETID`, in chunks of 1,000
      arguments), then `PEXPIREAT`;
   4. appends the batch record and its rejected rows to the ledger.

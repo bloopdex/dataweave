@@ -15,3 +15,4 @@
 | [011](011-engine-descriptors-and-capabilities.md) | Engine descriptors and declared capabilities | accepted |
 | [012](012-explicit-mapping-for-non-relational-engines.md) | Explicit mappings for document and key-value engines | accepted |
 | [013](013-yugabytedb.md) | YugabyteDB through the PostgreSQL connector, registered when its evidence is complete | accepted |
+| [014](014-destination-key-collisions.md) | Destination keys are proven one-to-one, or warned and enforced at write time | accepted |

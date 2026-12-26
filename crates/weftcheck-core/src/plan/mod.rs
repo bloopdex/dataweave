@@ -46,6 +46,101 @@ pub struct TargetPlan {
     pub unassigned: Vec<(String, &'static str)>,
     /// An assigned `GENERATED ALWAYS` identity column requires `OVERRIDING SYSTEM VALUE`.
     pub overriding_system_value: bool,
+    /// Whether distinct source keys are proven to give distinct destination keys.
+    pub key_mapping: KeyMapping,
+}
+
+/// Whether the destination key is a one-to-one function of the source key (docs/spec-language.md, "Keys").
+///
+/// `OneToOne` is a proof over the expression and the destination's key comparison: each destination key column is
+/// a source key column, possibly through `text()` of a type with one text form, constant `||` affixes, `required()`
+/// and the implicit conversions, and together they determine every source key column. Anything else is `Unproven`:
+/// two source rows may then compute one destination key, which the destination refuses at write time (W103).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyMapping {
+    OneToOne,
+    Unproven(String),
+}
+
+/// The source key column an expression is a one-to-one function of, if it provably is one.
+fn injective_column(ir: &Ir, source: &Table) -> Option<usize> {
+    use CanonicalType as C;
+    match ir {
+        Ir::Col(i) => Some(*i),
+        Ir::Required(x) => injective_column(x, source),
+        Ir::Concat(a, b) => match (a.as_ref(), b.as_ref()) {
+            (Ir::Const(Value::Text(_)), x) | (x, Ir::Const(Value::Text(_))) => injective_column(x, source),
+            _ => None,
+        },
+        // text() is one-to-one where the type has a single text form: not floats (-0, NaN), JSON or bytes.
+        Ir::Func(check::Func::Text, args) => match args.as_slice() {
+            [Ir::Col(i)] => matches!(
+                source.columns[*i].ty,
+                C::Int { .. }
+                    | C::Decimal { .. }
+                    | C::Text { fixed: false, .. }
+                    | C::Uuid
+                    | C::Date
+                    | C::Time
+                    | C::Timestamp
+                    | C::TimestampTz
+                    | C::Bool
+            )
+            .then_some(*i),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn key_mapping(t: &TargetPlan, engine: Engine) -> KeyMapping {
+    use CanonicalType as C;
+    let mut covered = BTreeSet::new();
+    for &k in &t.dest_key {
+        let c = &t.columns[k];
+        let why = match &c.column.ty {
+            C::Float { .. } | C::Json { .. } | C::Opaque => {
+                Some(format!("its type {} has no exact key equality", c.column.ty))
+            }
+            C::Text { fixed: true, .. } => Some("fixed-width text pads values, so 'a' and 'a ' are one key".into()),
+            C::Text { .. } | C::Bytes | C::Enum { .. } if !engine.descriptor().rules.binary_key_equality => {
+                Some(format!(
+                    "{} compares text and binary keys by collation or padding, which can make distinct values equal",
+                    engine.descriptor().display
+                ))
+            }
+            _ => None,
+        };
+        if let Some(why) = why {
+            return KeyMapping::Unproven(format!("destination key column {:?}: {why}", c.name));
+        }
+        let lossy_coerce = c.coerce == Coerce::ToText && matches!(c.ty.ty, Ty::Float(_) | Ty::Json | Ty::Bytes);
+        match injective_column(&c.ir, &t.source) {
+            Some(i) if !lossy_coerce => {
+                covered.insert(i);
+            }
+            _ => {
+                return KeyMapping::Unproven(format!(
+                    "destination key column {:?} = {:?} is not provably one-to-one",
+                    c.name, c.text
+                ));
+            }
+        }
+    }
+    let missing: Vec<&str> = t
+        .source_key
+        .iter()
+        .filter(|i| !covered.contains(*i))
+        .map(|&i| t.source.columns[i].name.as_str())
+        .collect();
+    if missing.is_empty() {
+        KeyMapping::OneToOne
+    } else {
+        KeyMapping::Unproven(format!(
+            "the destination key does not determine source key column(s) {}",
+            missing.join(", ")
+        ))
+    }
 }
 
 /// A source foreign key the destination must preserve: every non-NULL child reference has a parent row.
@@ -146,6 +241,9 @@ impl Plan {
                 t.source_key_names().join(", "),
                 t.dest_key_names().join(", ")
             );
+            if let KeyMapping::Unproven(why) = &t.key_mapping {
+                let _ = writeln!(s, "  key mapping: not proven one-to-one ({why})");
+            }
             let reads: Vec<String> = t
                 .reads
                 .iter()
@@ -802,7 +900,7 @@ fn target_plan(cx: &mut Ctx, p: &Pre, resolver: &Resolver, engine: Engine) -> Op
                 .expect("key assigned")
         })
         .collect();
-    Some(TargetPlan {
+    let mut plan = TargetPlan {
         name: p.dst.name.clone(),
         source: p.src.clone(),
         dest: p.dst.clone(),
@@ -813,7 +911,21 @@ fn target_plan(cx: &mut Ctx, p: &Pre, resolver: &Resolver, engine: Engine) -> Op
         dest_key,
         unassigned,
         overriding_system_value: overriding,
-    })
+        key_mapping: KeyMapping::OneToOne,
+    };
+    plan.key_mapping = key_mapping(&plan, engine);
+    if let KeyMapping::Unproven(why) = &plan.key_mapping {
+        cx.warn(
+            "W103",
+            &t.table,
+            format!(
+                "{}: {why}; two source rows could get the same destination key. The destination refuses the second \
+                 (no overwrite), and the run stops at that batch with nothing of it written",
+                p.dst.name
+            ),
+        );
+    }
+    Some(plan)
 }
 
 /// A source foreign key is carried by `ref()` to a target reading the parent, or by copying raw key columns into a
