@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste credentials, connection strings with passwords, or real row data. For a vulnerability,
+        use Security → Report a vulnerability instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `weftcheck --version` or `weftcheck-server --version`.
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [CLI, Server / API, Dashboard, Connector, Container image, Documentation]
+    validations: { required: true }
+  - type: input
+    id: databases
+    attributes:
+      label: Source and destination
+      description: Engines and versions, e.g. "MySQL 8.4 → PostgreSQL 17".
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A minimal spec and the commands, with test data.
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+      description: Include the diagnostics or the error message (exit code, `--log-format json` events if relevant).
+    validations: { required: true }

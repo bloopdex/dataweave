@@ -2,10 +2,11 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
+  # The release workflow runs the same gates before it builds anything.
+  workflow_call:
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -99,3 +100,23 @@ jobs:
             web/playwright-report
             web/test-results
           retention-days: 14
+
+  # The container image builds, starts as its non-root user, and reports healthy behind the declared proxy settings.
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t weftcheck:ci .
+      - name: Start the image and wait for its health check
+        run: |
+          docker run -d --name weftcheck-ci -e WEFTCHECK_BEHIND_PROXY=true -e WEFTCHECK_PUBLIC_URL=https://weftcheck.test weftcheck:ci
+          for i in $(seq 1 30); do
+            s=$(docker inspect -f "{{.State.Health.Status}}" weftcheck-ci)
+            [ "$s" = healthy ] && break
+            [ "$(docker inspect -f "{{.State.Running}}" weftcheck-ci)" = true ] || { docker logs weftcheck-ci; exit 1; }
+            sleep 2
+          done
+          docker logs weftcheck-ci
+          test "$s" = healthy
+          test "$(docker inspect -f "{{.Config.User}}" weftcheck:ci)" = nonroot
+          docker logs weftcheck-ci 2>&1 | grep -q "setup token"

@@ -39,11 +39,26 @@ enum Command {
         #[arg(long)]
         create_admin: bool,
     },
+    /// Exit 0 if the server at --bind answers /healthz (for container health checks; no curl needed).
+    Health {
+        #[arg(long, env = "WEFTCHECK_BIND", default_value = "127.0.0.1:8080")]
+        bind: SocketAddr,
+        /// The server uses TLS: only check that it accepts connections.
+        #[arg(long, env = "WEFTCHECK_TLS_CERT")]
+        tls_cert: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Serve(s) => serve(s),
+        Command::Health { bind, tls_cert } => match health(bind, tls_cert.is_some()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("weftcheck-server: unhealthy: {e}");
+                ExitCode::from(1)
+            }
+        },
         Command::ResetPassword {
             data_dir,
             user,
@@ -70,6 +85,37 @@ fn main() -> ExitCode {
                 }
             }
         }
+    }
+}
+
+/// GET /healthz over plain HTTP on the bind address (an unspecified address is reached on loopback).
+fn health(mut bind: SocketAddr, tls: bool) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    if bind.ip().is_unspecified() {
+        bind.set_ip(match bind {
+            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    let mut c = std::net::TcpStream::connect_timeout(&bind, Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    if tls {
+        // shortcut: with TLS only the TCP accept is checked; speak TLS here if a deeper check is needed.
+        return Ok(());
+    }
+    c.set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(|e| e.to_string())?;
+    write!(
+        c,
+        "GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|e| e.to_string())?;
+    let mut head = [0u8; 12];
+    c.read_exact(&mut head).map_err(|e| e.to_string())?;
+    if &head == b"HTTP/1.1 200" {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&head).into_owned())
     }
 }
 
@@ -232,6 +278,33 @@ mod tests {
     use super::*;
     use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// The health probe passes only on a 200 answer, and fails when nothing listens.
+    #[test]
+    fn health_needs_a_200() {
+        use std::io::{Read, Write};
+        for (reply, ok) in [
+            ("HTTP/1.1 200 OK\r\n\r\n", true),
+            ("HTTP/1.1 503 Service Unavailable\r\n\r\n", false),
+        ] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            let t = std::thread::spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut buf = [0u8; 256];
+                let n = c.read(&mut buf).unwrap();
+                assert!(buf[..n].starts_with(b"GET /healthz HTTP/1.1"));
+                c.write_all(reply.as_bytes()).unwrap();
+            });
+            assert_eq!(health(addr, false).is_ok(), ok, "{reply}");
+            t.join().unwrap();
+        }
+        let free = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        assert!(health(free, false).is_err());
+    }
 
     /// HTTPS over a real socket: the certificate loads, a client trusting its CA gets a response, and a plain-HTTP
     /// request to the same port gets none.

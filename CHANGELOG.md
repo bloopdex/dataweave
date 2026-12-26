@@ -47,6 +47,14 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
     themes and at phone width.
 - `weftcheck_core::json` (plan, schema, history documents) and `run::abandon`, shared by the CLI and the server.
 
+- **Release engineering**:
+  - a release workflow: version and changelog checks, all CI gates, archives for Linux, Windows and macOS with
+    SHA-256 checksums, a GitHub release, and the GHCR image;
+  - a non-root distroless Dockerfile with a health check (`weftcheck-server health`);
+  - `compose.yaml` behind Caddy;
+  - CodeQL and Dependabot;
+  - contributing, security and conduct policies, and issue and PR templates.
+
 ### Changed
 
 - E003 now means "pair not in the compatibility matrix" (it was "source is not PostgreSQL").

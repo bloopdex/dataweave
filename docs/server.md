@@ -171,3 +171,26 @@ npx playwright test    # browser tests against target/{release,debug}/weftcheck-
 
 `npm run dev` serves the dashboard with hot reload and proxies `/api` to `WEFTCHECK_API` (default
 `http://127.0.0.1:8080`). Point it at a server started on loopback.
+
+## Container
+
+The image (`Dockerfile`; published as `ghcr.io/bloopdex/weftcheck` by the release workflow) contains the server,
+the dashboard and the CLI:
+- the runtime is distroless and runs as the non-root `nonroot` user;
+- `/data` is the data directory, a volume;
+- the health check is `weftcheck-server health`.
+
+Like the binary, the image refuses plain HTTP on a non-loopback address. Either:
+- run it behind an HTTPS reverse proxy with `WEFTCHECK_BEHIND_PROXY=true` and `WEFTCHECK_PUBLIC_URL=https://…`;
+- or mount a certificate and set `WEFTCHECK_TLS_CERT` and `WEFTCHECK_TLS_KEY`.
+
+`compose.yaml` runs it behind Caddy, which obtains the certificate:
+
+```
+WEFTCHECK_DOMAIN=weftcheck.example.org docker compose up -d
+docker compose logs weftcheck       # the one-time setup token
+```
+
+The Compose file holds no password. Database passwords are entered in the dashboard and sealed in the volume
+(`/data/secret.key`, or `WEFTCHECK_SECRET_KEY`). Back the volume up: without the key, the stored connection
+passwords cannot be decrypted.

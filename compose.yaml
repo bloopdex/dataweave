@@ -1,0 +1,37 @@
+# Weftcheck behind Caddy, which obtains and renews the HTTPS certificate for WEFTCHECK_DOMAIN.
+#   WEFTCHECK_DOMAIN=weftcheck.example.org docker compose up -d
+#   docker compose logs weftcheck     # the one-time setup token for the first administrator
+# The Weftcheck port is not published: only Caddy reaches it. No password belongs in this file: database passwords
+# are entered in the dashboard and stored encrypted in the weftcheck-data volume (key: /data/secret.key).
+services:
+  weftcheck:
+    image: ghcr.io/bloopdex/weftcheck:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      WEFTCHECK_BEHIND_PROXY: "true"
+      WEFTCHECK_PUBLIC_URL: https://${WEFTCHECK_DOMAIN:?set WEFTCHECK_DOMAIN to the public host name}
+    volumes:
+      - weftcheck-data:/data
+    networks: [internal]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      weftcheck:
+        condition: service_healthy
+    ports: ["80:80", "443:443"]
+    environment:
+      WEFTCHECK_DOMAIN: ${WEFTCHECK_DOMAIN:?set WEFTCHECK_DOMAIN to the public host name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [internal]
+
+volumes:
+  weftcheck-data:
+  caddy-data:
+
+networks:
+  internal:
