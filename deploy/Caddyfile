@@ -1,0 +1,4 @@
+{$WEFTCHECK_DOMAIN} {
+	encode gzip
+	reverse_proxy weftcheck:8080
+}
