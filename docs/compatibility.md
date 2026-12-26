@@ -94,6 +94,7 @@ See [docs/2.0/database-research.md](2.0/database-research.md) for why.
 
 | Engine | Status |
 |---|---|
+| YugabyteDB | Planned: evaluated, not registered in 3.0 ([ADR-013](adr/013-yugabytedb.md)) |
 | DynamoDB | Planned |
 | CSV/JSON files, Parquet | Planned, as sources |
 | Oracle, Couchbase, Elasticsearch/OpenSearch, Cassandra, JDBC | Unsupported |
