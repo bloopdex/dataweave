@@ -317,7 +317,7 @@ fn verify_target(
     // shortcut: any drift makes the whole target unverifiable rather than attributing each discrepancy to a range;
     // upgrade when users need partial results on drifting sources.
     let status = if !drift.is_empty() || added_after_copy > 0 {
-        Status::NotEstablished.max(content)
+        Status::NotEstablished
     } else {
         content
     };
