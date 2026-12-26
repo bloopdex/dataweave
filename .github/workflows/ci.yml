@@ -44,7 +44,9 @@ jobs:
       WEFTCHECK_REQUIRE_PG: "1"
       WEFTCHECK_REQUIRE_MYSQL: "1"
       WEFTCHECK_REQUIRE_CRDB: "1"
+      WEFTCHECK_REQUIRE_TIDB: "1"
       WEFTCHECK_MYSQL_URL: root@127.0.0.1:3306
+      WEFTCHECK_TIDB_URL: root@127.0.0.1:4000
       WEFTCHECK_MARIADB_URL: root@127.0.0.1:3307
     steps:
       - uses: actions/checkout@v7
@@ -57,7 +59,16 @@ jobs:
           echo "3ff83765537e32622fbd175091277a0709f3190dc7e0e58b9f9c53843c41f461  cockroach-v26.4.3.linux-amd64.tgz" | sha256sum -c -
           tar xzf cockroach-v26.4.3.linux-amd64.tgz
           echo "WEFTCHECK_CRDB_BIN=$PWD/cockroach-v26.4.3.linux-amd64" >> "$GITHUB_ENV"
+      # TiDB has no Windows build: Linux only, pinned by digest, started after checkout to mount its config.
+      - name: TiDB 8.5.8
+        run: >-
+          docker run -d --name tidb -p 4000:4000 -v "$PWD/ci/tidb.toml:/tidb.toml:ro"
+          pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5
+          --config=/tidb.toml
       - run: cargo test --workspace --all-features
+      - name: TiDB log
+        if: failure()
+        run: docker logs tidb 2>&1 | tail -100
 
   test-windows:
     runs-on: windows-2025

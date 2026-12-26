@@ -12,7 +12,7 @@ pub type BoxDestination = Box<dyn Destination + Send>;
 pub fn open_source(ep: &Endpoint) -> Result<BoxSource> {
     Ok(match ep.engine {
         Engine::Postgres | Engine::Cockroach => Box::new(weftcheck_postgres::PgSource::connect(ep)?),
-        Engine::Mysql | Engine::Mariadb => Box::new(weftcheck_mysql::MysqlSource::connect(ep)?),
+        Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlSource::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteSource::open(ep)?),
     })
 }
@@ -20,7 +20,7 @@ pub fn open_source(ep: &Endpoint) -> Result<BoxSource> {
 pub fn open_destination(ep: &Endpoint) -> Result<BoxDestination> {
     Ok(match ep.engine {
         Engine::Postgres | Engine::Cockroach => Box::new(weftcheck_postgres::PgDestination::connect(ep)?),
-        Engine::Mysql | Engine::Mariadb => Box::new(weftcheck_mysql::MysqlDestination::connect(ep)?),
+        Engine::Mysql | Engine::Mariadb | Engine::Tidb => Box::new(weftcheck_mysql::MysqlDestination::connect(ep)?),
         Engine::Sqlite => Box::new(weftcheck_sqlite::SqliteDestination::open(ep)?),
     })
 }

@@ -175,12 +175,13 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 5] = [
+    pub const ALL: [Engine; 6] = [
         Engine::Postgres,
         Engine::Mysql,
         Engine::Mariadb,
         Engine::Sqlite,
         Engine::Cockroach,
+        Engine::Tidb,
     ];
 
     pub fn descriptor(self) -> &'static Descriptor {
@@ -194,9 +195,9 @@ impl Engine {
         Engine::ALL.into_iter().find(|e| e.descriptor().name == name)
     }
 
-    /// MySQL and MariaDB share the protocol, SQL dialect and most type rules.
+    /// MySQL, MariaDB and TiDB share the protocol, SQL dialect and most type rules.
     pub fn is_mysql_family(self) -> bool {
-        matches!(self, Engine::Mysql | Engine::Mariadb)
+        matches!(self, Engine::Mysql | Engine::Mariadb | Engine::Tidb)
     }
 
     /// Engines spoken to with the PostgreSQL protocol and catalog (one adapter crate).
@@ -376,6 +377,46 @@ pub static DESCRIPTORS: &[Descriptor] = &[
             "ARRAY, INTERVAL, INET, geospatial and other unmodelled types are Opaque: usable only through text()",
         ],
     },
+    Descriptor {
+        engine: Engine::Tidb,
+        name: "tidb",
+        display: "TiDB",
+        family: Family::Relational,
+        connector: "weftcheck-mysql",
+        tested_versions: "8.5 (CI: Linux container)",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["tidb://", "mysql://"],
+            default_port: 4000,
+            schema_is_database: true,
+            default_schema: "",
+            ledger: Ledger::DestinationSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            snapshot: Snapshot::Bounded(
+                "a snapshot transaction, valid while garbage collection waits for it (tidb_gc_max_wait_time, 24 hours \
+                 by default)",
+            ),
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: true,
+            text_refuses_nul: false,
+            range: Some(|c, v| mysql_range(&c.ty, v)),
+        },
+        source_privileges: "SELECT on the mapped tables (TiDB cannot mark a session read-only: grant nothing more)",
+        destination_privileges: "SELECT, INSERT on the mapped tables; CREATE, INSERT, SELECT for the weftcheck_* \
+                                 ledger tables",
+        mapping: None,
+        limitations: &[
+            "the source session is not read-only at the server (TiDB rejects READ ONLY transactions): Weftcheck sends \
+             it only SELECT statements, and the source user should hold only SELECT",
+            "CHECK constraints are enforced only when tidb_enable_check_constraint is ON",
+            "spatial and SET columns are Opaque",
+        ],
+    },
 ];
 
 /// An evaluated engine that is not implemented (docs/3.0/database-research.md).
@@ -416,7 +457,6 @@ pub static CANDIDATES: &[Candidate] = &[
         Planned,
         "connector in development for 3.0",
     ),
-    c("tidb", "TiDB", Relational, Planned, "connector in development for 3.0"),
     c(
         "yugabytedb",
         "YugabyteDB",

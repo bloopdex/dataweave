@@ -1,4 +1,4 @@
-//! MySQL and MariaDB adapter: `information_schema` discovery into the canonical model, source reads, destination
+//! MySQL, MariaDB and TiDB adapter: `information_schema` discovery into the canonical model, source reads, destination
 //! writes and the ledger.
 //!
 //! Values cross the wire through the binary protocol (prepared statements), so integers, floats and temporal values
@@ -23,7 +23,7 @@ use weftcheck_core::{Error, ErrorKind, Result};
 const SQL_MODE: &str = "SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,\
 ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY'";
 
-fn connect(ep: &Endpoint, read_only: bool) -> Result<Conn> {
+fn connect(ep: &Endpoint) -> Result<Conn> {
     let Location::Server(url) = &ep.location else {
         return Err(Error::internal("MySQL adapter given a non-MySQL endpoint"));
     };
@@ -48,14 +48,11 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Conn> {
             Some(SslOpts::default().with_root_cert_path(ep.ca_file.clone()))
         }
     };
-    let mut init = vec![
+    let init = vec![
         "SET time_zone = '+00:00'".to_string(),
         "SET NAMES utf8mb4".to_string(),
         SQL_MODE.to_string(),
     ];
-    if read_only {
-        init.push("SET SESSION TRANSACTION READ ONLY".into());
-    }
     for s in &init {
         guard(s)?;
     }
@@ -71,6 +68,16 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Conn> {
         .ssl_opts(ssl)
         .init(init);
     Conn::new(opts).map_err(|e| my_error(e, &ep.describe()))
+}
+
+/// Starts the snapshot transaction scans read in. TiDB refuses READ ONLY transactions (a "noop function" there);
+/// its transactions are snapshots either way, and Weftcheck sends only SELECT statements inside them.
+pub(crate) fn start_snapshot(engine: Engine) -> &'static str {
+    if engine == Engine::Tidb {
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT"
+    } else {
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"
+    }
 }
 
 /// Server error codes that mean "try again on a new connection".
@@ -332,8 +339,11 @@ pub(crate) fn invariant_sql(sql: &str) -> Result<String> {
 /// The engine the connected server is, from its version string.
 pub(crate) fn server_engine(conn: &mut Conn, ctx: &str) -> Result<Engine> {
     let v: Option<String> = conn.query_first("SELECT VERSION()").map_err(|e| my_error(e, ctx))?;
-    Ok(if v.unwrap_or_default().to_ascii_lowercase().contains("mariadb") {
+    let v = v.unwrap_or_default().to_ascii_lowercase();
+    Ok(if v.contains("mariadb") {
         Engine::Mariadb
+    } else if v.contains("tidb") {
+        Engine::Tidb
     } else {
         Engine::Mysql
     })

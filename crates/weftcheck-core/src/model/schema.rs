@@ -10,6 +10,7 @@ pub enum Engine {
     Mysql,
     Mariadb,
     Cockroach,
+    Tidb,
 }
 
 impl fmt::Display for Engine {
