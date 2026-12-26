@@ -8,7 +8,7 @@ the matrix, `weftcheck connectors SOURCE DESTINATION` checks one pair, and `--js
 A path's status is **supported**, or **supported with limitations** when its notes say what it does not preserve.
 Nothing else is listed: an engine pair without an end-to-end test is refused, not offered as experimental
 (ADR-011). Engines that were evaluated but are not implemented are listed with their reason in `weftcheck
-connectors` and docs/3.0/database-research.md.
+connectors`, docs/3.0/database-research.md and docs/3.0/ecosystem-research.md (see "Not supported" below).
 
 | from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB | TiDB | SQL Server | MongoDB | Redis | Valkey |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -90,14 +90,18 @@ The engine-specific behaviour is tested per connector:
 
 ## Not supported
 
-See [docs/2.0/database-research.md](2.0/database-research.md) for why.
+Naming one of these engines in a spec is refused with its status and reason (E010). `weftcheck connectors` and the
+dashboard's Ecosystem page list each with its reason. [docs/3.0/ecosystem-research.md](3.0/ecosystem-research.md)
+gives the evidence and references.
 
-| Engine | Status |
+| Status | Engines |
 |---|---|
-| YugabyteDB | Planned: evaluated, not registered in 3.0 ([ADR-013](adr/013-yugabytedb.md)) |
-| DynamoDB | Planned |
-| CSV/JSON files, Parquet | Planned, as sources |
-| Oracle, Couchbase, Elasticsearch/OpenSearch, Cassandra, JDBC | Unsupported |
+| Planned | Firebird, Amazon DynamoDB, DuckDB |
+| Evaluated, deferred | YugabyteDB ([ADR-013](adr/013-yugabytedb.md)), Amazon Aurora, Oracle Database, SingleStore, Couchbase, Azure Cosmos DB, Aerospike, Apache Cassandra, ScyllaDB, Elasticsearch, OpenSearch, ClickHouse |
+| Needs research | Google AlloyDB, Vitess, PlanetScale, Amazon DocumentDB, Google Firestore, Snowflake, Google BigQuery, Amazon Redshift, Databricks SQL |
+| Unsupported | IBM Db2, H2, HSQLDB, RavenDB, Apache HBase, Google Bigtable, Apache Druid |
+
+Outside the engine list, CSV, JSON and Parquet files are planned as sources, and JDBC is unsupported.
 
 ## Known limits of supported paths
 

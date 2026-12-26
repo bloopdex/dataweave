@@ -576,6 +576,40 @@ mod tests {
         assert_eq!(rows, Engine::ALL, "rows: every engine, in Engine::ALL order");
     }
 
+    /// docs/compatibility.md's "Not supported" table lists exactly the candidates, each under its status.
+    #[test]
+    fn the_documented_candidates_are_the_code() {
+        let doc = include_str!("../../../docs/compatibility.md");
+        let mut listed = 0;
+        for l in doc
+            .lines()
+            .skip_while(|l| !l.starts_with("| Status | Engines |"))
+            .skip(2)
+        {
+            let Some((status, engines)) = l.trim_matches('|').split_once('|') else {
+                break;
+            };
+            for name in engines.split(", ") {
+                let name = name.split(" (").next().unwrap().trim();
+                let c = crate::engines::CANDIDATES
+                    .iter()
+                    .find(|c| c.display == name)
+                    .unwrap_or_else(|| panic!("{name:?} is not a candidate"));
+                assert!(
+                    status.trim().eq_ignore_ascii_case(c.status.as_str()),
+                    "{name}: {status} but {:?}",
+                    c.status
+                );
+                listed += 1;
+            }
+        }
+        assert_eq!(
+            listed,
+            crate::engines::CANDIDATES.len(),
+            "every candidate is listed once"
+        );
+    }
+
     #[test]
     fn every_path_is_unique_and_names_its_evidence() {
         for (i, a) in MATRIX.iter().enumerate() {

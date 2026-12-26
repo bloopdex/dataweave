@@ -29,7 +29,7 @@ const DOC: Connectors = {
   sources: ["pg", "kv"],
   destinations: ["pg", "lite", "kv"],
   engines: [engine("pg", "relational", "supported", "supported"), engine("lite", "relational", "unsupported", "supported"), engine("kv", "key-value", "supported with limitations", "supported with limitations")],
-  candidates: [{ name: "yb", display: "YB", family: "relational", status: "planned", reason: "evaluated (ADR-013)" }],
+  candidates: [{ name: "yb", display: "YB", family: "relational", status: "evaluated, deferred", reason: "ADR-013" }],
   paths: [
     { source: "pg", destination: "pg", status: "supported", evidence: "t", notes: [] },
     { source: "pg", destination: "lite", status: "supported", evidence: "t", notes: [] },
@@ -41,7 +41,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("ecosystem counts", () => {
   it("counts only what the document lists", () => {
-    expect(ecosystemCounts(DOC)).toEqual({ engines: 3, sources: 2, destinations: 3, paths: 3, limitedPaths: 1, candidates: { planned: 1 } });
+    expect(ecosystemCounts(DOC)).toEqual({ engines: 3, sources: 2, destinations: 3, paths: 3, limitedPaths: 1, candidates: { "evaluated, deferred": 1 } });
   });
   it("searches names and families, and filters by family", () => {
     const pg = DOC.engines[0]!;

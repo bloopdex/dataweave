@@ -35,13 +35,17 @@ impl Family {
 }
 
 /// How far a role (source, destination) or a path is supported. Only `Supported` and `Limited` are backed by
-/// automated tests against real servers; `Planned` and `Unsupported` are never runnable.
+/// automated tests against real servers; the other statuses describe candidates and are never runnable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Support {
     Supported,
     /// Supported and tested, with limitations the descriptor or the path lists.
     Limited,
     Planned,
+    /// Evaluated: it could fit, but something named in its reason blocks it for now.
+    Deferred,
+    /// Not evaluated far enough to decide (usually: testing it needs an account or credentials).
+    Research,
     Unsupported,
 }
 
@@ -51,6 +55,8 @@ impl Support {
             Support::Supported => "supported",
             Support::Limited => "supported with limitations",
             Support::Planned => "planned",
+            Support::Deferred => "evaluated, deferred",
+            Support::Research => "needs research",
             Support::Unsupported => "unsupported",
         }
     }
@@ -627,13 +633,13 @@ const fn key_value(
     }
 }
 
-/// An evaluated engine that is not implemented (docs/3.0/database-research.md).
+/// An evaluated engine that is not implemented (docs/3.0/ecosystem-research.md).
 #[derive(Debug, Clone, Copy)]
 pub struct Candidate {
     pub name: &'static str,
     pub display: &'static str,
     pub family: Family,
-    /// `Planned` or `Unsupported`.
+    /// `Planned`, `Deferred`, `Research` or `Unsupported`.
     pub status: Support,
     pub reason: &'static str,
 }
@@ -655,95 +661,207 @@ const fn c(
 }
 
 use Family::*;
-use Support::{Planned, Unsupported};
+use Support::{Deferred, Planned, Research, Unsupported};
 
+/// docs/3.0/ecosystem-research.md: the evidence and references behind each status and reason.
 pub static CANDIDATES: &[Candidate] = &[
+    // Relational and distributed SQL
     c(
         "yugabytedb",
         "YugabyteDB",
         Relational,
-        Planned,
-        "evaluated (ADR-013): the PostgreSQL connector works in CI; registration waits for crash, TLS and matrix evidence",
+        Deferred,
+        "ADR-013: the PostgreSQL connector works against it in CI; registration waits for server identity checks, \
+         READ ONLY DEFERRABLE snapshots, a 2025.1 minimum, hash-sharded key reads, crash and resume, TLS, \
+         least-privilege roles and full matrix evidence",
     ),
     c(
         "aurora",
         "Amazon Aurora",
         Relational,
-        Planned,
+        Deferred,
         "wire-compatible with PostgreSQL and MySQL, but no test runs against Aurora itself (it needs an AWS account); \
          use engine postgres or mysql at your own risk until one does",
+    ),
+    c(
+        "alloydb",
+        "Google AlloyDB",
+        Relational,
+        Research,
+        "wire-compatible with PostgreSQL; AlloyDB Omni could run in CI, but its licence is for evaluation and whether \
+         it stands for the managed service is unverified",
     ),
     c(
         "oracle",
         "Oracle Database",
         Relational,
-        Planned,
-        "the only Rust driver needs Oracle Instant Client, a proprietary native library this project cannot ship",
+        Deferred,
+        "meets the connector criteria, but every Rust driver needs Oracle's proprietary client library; waits for a \
+         decision on that dependency",
     ),
     c(
         "db2",
         "IBM Db2",
         Relational,
         Unsupported,
-        "no Rust driver: only IBM's proprietary CLI/ODBC library",
+        "no Rust driver (only IBM's proprietary CLI/ODBC library), and a consistent read needs locks that block writers",
     ),
     c(
         "firebird",
         "Firebird",
         Relational,
         Planned,
-        "a pure-Rust wire driver exists; not yet evaluated against the connector contract",
+        "pure-Rust wire drivers and read-only snapshot transactions; next: a driver evaluation against Firebird 5",
     ),
-    c("couchbase", "Couchbase", Document, Unsupported, "no supported Rust SDK"),
-    c("ravendb", "RavenDB", Document, Unsupported, "no Rust client"),
+    c(
+        "h2",
+        "H2",
+        Relational,
+        Unsupported,
+        "Java only; its PostgreSQL protocol support is experimental by its own documentation",
+    ),
+    c(
+        "hsqldb",
+        "HSQLDB",
+        Relational,
+        Unsupported,
+        "Java only, with no Rust client",
+    ),
+    c(
+        "singlestore",
+        "SingleStore",
+        Relational,
+        Deferred,
+        "MySQL-compatible, but READ COMMITTED is its only isolation level: no consistent snapshot to read or verify",
+    ),
+    c(
+        "vitess",
+        "Vitess",
+        Relational,
+        Research,
+        "MySQL-compatible through vtgate; cross-shard commits are atomic but not isolated, and a consistent snapshot \
+         across shards is unverified",
+    ),
+    c(
+        "planetscale",
+        "PlanetScale",
+        Relational,
+        Research,
+        "managed Vitess or PostgreSQL: follows the Vitess findings, and needs an account to test",
+    ),
+    // Document
+    c(
+        "couchbase",
+        "Couchbase",
+        Document,
+        Deferred,
+        "the official Rust SDK has no transactions: a batch and its ledger record cannot commit together",
+    ),
+    c(
+        "ravendb",
+        "RavenDB",
+        Document,
+        Unsupported,
+        "only an unofficial alpha Rust client",
+    ),
+    c(
+        "documentdb",
+        "Amazon DocumentDB",
+        Document,
+        Research,
+        "MongoDB-compatible, with transactions and snapshot reads, but testing it needs an AWS account",
+    ),
+    c(
+        "cosmosdb",
+        "Azure Cosmos DB",
+        Document,
+        Deferred,
+        "a transactional batch stays within one partition and 100 operations, and there are no snapshot reads; needs \
+         the idempotent-batch design of a future ADR",
+    ),
+    c(
+        "firestore",
+        "Google Firestore",
+        Document,
+        Research,
+        "only a community Rust client, transaction write limits unverified, and testing needs a Google Cloud account",
+    ),
+    // Key-value and wide-column
     c(
         "aerospike",
         "Aerospike",
         KeyValue,
+        Deferred,
+        "multi-record transactions exist only in the paid Enterprise Edition (server 8 and later)",
+    ),
+    c(
+        "dynamodb",
+        "Amazon DynamoDB",
+        KeyValue,
         Planned,
-        "no multi-record transactions before server 8; needs the idempotent-batch design of a future ADR",
+        "transactions of up to 100 items, an official SDK, and DynamoDB Local for CI; next: a mapping ADR and a \
+         destination evaluation",
     ),
     c(
         "cassandra",
         "Apache Cassandra",
         WideColumn,
-        Planned,
-        "no transaction spans a batch's rows and its ledger record; needs the idempotent-batch design of a future ADR",
+        Deferred,
+        "a batch across partitions is atomic but not isolated, and there are no snapshot reads; needs the \
+         idempotent-batch design of a future ADR",
     ),
     c(
         "scylladb",
         "ScyllaDB",
         WideColumn,
-        Planned,
+        Deferred,
         "as Cassandra: needs the idempotent-batch design of a future ADR",
     ),
     c(
         "hbase",
-        "HBase",
+        "Apache HBase",
         WideColumn,
         Unsupported,
-        "no Rust client; Thrift/REST gateways only",
+        "writes are atomic per row only, and there is no maintained Rust client",
     ),
+    c(
+        "bigtable",
+        "Google Bigtable",
+        WideColumn,
+        Unsupported,
+        "writes are atomic per row only; needs a Google Cloud account",
+    ),
+    // Search
     c(
         "elasticsearch",
         "Elasticsearch",
         Search,
-        Planned,
+        Deferred,
         "no transactions and near-real-time reads; needs the idempotent-batch design of a future ADR",
     ),
     c(
         "opensearch",
         "OpenSearch",
         Search,
-        Planned,
+        Deferred,
         "as Elasticsearch: needs the idempotent-batch design of a future ADR",
     ),
+    // Analytical
     c(
         "clickhouse",
         "ClickHouse",
         Analytics,
+        Deferred,
+        "inserts are atomic per block only and its transactions are experimental; the first pilot for the \
+         idempotent-batch ADR",
+    ),
+    c(
+        "duckdb",
+        "DuckDB",
+        Analytics,
         Planned,
-        "inserts are atomic per block but not across a batch and its ledger record; needs a future ADR",
+        "embedded, with snapshot isolation and an official driver, so testable locally like SQLite; next: an \
+         evaluation test",
     ),
     c(
         "druid",
@@ -753,53 +871,33 @@ pub static CANDIDATES: &[Candidate] = &[
         "ingestion is by batch tasks, not row writes a ledger can track",
     ),
     c(
-        "dynamodb",
-        "Amazon DynamoDB",
-        KeyValue,
-        Planned,
-        "transactions hold at most 100 items; testable with DynamoDB Local; not yet implemented",
-    ),
-    c(
-        "bigtable",
-        "Google Bigtable",
-        WideColumn,
-        Unsupported,
-        "no transactions across rows; needs a Google Cloud account",
-    ),
-    c(
-        "cosmosdb",
-        "Azure Cosmos DB",
-        Document,
-        Planned,
-        "needs an Azure account or the Linux emulator; not yet evaluated",
-    ),
-    c(
         "snowflake",
         "Snowflake",
         Warehouse,
-        Planned,
-        "needs a Snowflake account to test; no credentials are available",
+        Research,
+        "needs a Snowflake account to test (no credentials are available), and the only Rust crate uses an \
+         undocumented API",
     ),
     c(
         "bigquery",
         "Google BigQuery",
         Warehouse,
-        Planned,
-        "needs a Google Cloud account to test; no credentials are available",
+        Research,
+        "meets the criteria on paper; needs a Google Cloud account to test, and no credentials are available",
     ),
     c(
         "redshift",
         "Amazon Redshift",
         Warehouse,
-        Planned,
-        "needs an AWS account to test; no credentials are available",
+        Research,
+        "not fully PostgreSQL-compatible; needs an AWS account to test, and no credentials are available",
     ),
     c(
         "databricks",
         "Databricks SQL",
         Warehouse,
-        Planned,
-        "needs a Databricks workspace to test; no credentials are available",
+        Research,
+        "no official Rust driver, and needs a Databricks workspace to test; no credentials are available",
     ),
 ];
 

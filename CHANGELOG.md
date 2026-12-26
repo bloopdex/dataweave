@@ -101,6 +101,11 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   a one-argument function of one, or an expression for each destination column, with required columns marked.
   `POST /api/v1/mapping/target` writes the block into the mapping, and the dry run follows. `GET /api/v1/functions`
   lists the expression functions from the core.
+- docs/3.0/ecosystem-research.md: 28 more engines classified against the connector criteria, with references,
+  plus the YugabyteDB next milestone and the ranked roadmap (DuckDB, Firebird, DynamoDB, an idempotent-batch ADR
+  piloted on ClickHouse, then Oracle pending a decision). Nothing new is implemented.
+- Two candidate statuses (ADR-011 amendment): `evaluated, deferred` and `needs research`, beside `planned` and
+  `unsupported`. 31 candidates, each with its reason in `weftcheck connectors`, the API and the dashboard.
 
 ### Fixed
 - Redis and Valkey: two rows of one batch with the same destination key both passed the script's "key exists"
@@ -111,6 +116,9 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - E010 names the status and the reason when a spec names an evaluated engine that is not implemented (for example
   `oracle`), instead of reporting it as unknown.
 - E003 says which destinations the source can migrate to.
+- Candidate statuses follow the ecosystem research: YugabyteDB, Oracle, Aurora, Couchbase, Aerospike, Cassandra,
+  ScyllaDB, Elasticsearch, OpenSearch and ClickHouse are `evaluated, deferred` (Couchbase was `unsupported`: an
+  official Rust SDK exists, without transactions); the cloud warehouses `need research`.
 - The server validates connections from the engine descriptors, and the dashboard reads engine names, URL
   examples and the ledger option from `/api/v1/connectors` instead of a list of its own.
 

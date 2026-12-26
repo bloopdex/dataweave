@@ -61,3 +61,8 @@ says that no engine may be assumed to support the same operations as another.
 **Revisit when** an engine needs per-database capabilities, where the same engine differs by server
 configuration (for example MongoDB without a replica set has no transactions). The connector then checks the
 configuration at connect time and refuses the role. The descriptor still states the requirement.
+
+**Amendment (3.0, ecosystem research).** Candidates have two more statuses, so a reader can tell why an engine
+is not available: `evaluated, deferred` (assessed; a named blocker defers it) and `needs research` (a fact the
+decision depends on is unverified, usually because testing needs an account). Neither is runnable, and naming one
+in a spec is still refused with the reason (E010). docs/3.0/ecosystem-research.md gives each candidate's evidence.

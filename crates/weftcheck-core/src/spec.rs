@@ -1027,7 +1027,9 @@ email = "lower(email)"
         assert_eq!(codes, vec!["E002", "E010"]);
         // An evaluated but unimplemented engine is refused with its reason, not as unknown.
         assert!(
-            e.diagnostics[1].message.contains("Oracle Database is planned: "),
+            e.diagnostics[1]
+                .message
+                .contains("Oracle Database is evaluated, deferred: "),
             "{}",
             e.diagnostics[1].message
         );
