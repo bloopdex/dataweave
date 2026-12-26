@@ -28,14 +28,17 @@ pub enum TlsMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PgUrl {
+pub struct ServerUrl {
     pub user: String,
     pub host: String,
     pub port: u16,
     pub database: String,
 }
 
-impl PgUrl {
+/// The 1.x name, kept for callers.
+pub type PgUrl = ServerUrl;
+
+impl ServerUrl {
     pub fn is_loopback(&self) -> bool {
         matches!(self.host.as_str(), "127.0.0.1" | "::1" | "localhost")
     }
@@ -43,7 +46,9 @@ impl PgUrl {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
-    Postgres(PgUrl),
+    Postgres(ServerUrl),
+    /// A MySQL or MariaDB server.
+    Mysql(ServerUrl),
     SqliteFile(PathBuf),
 }
 
@@ -52,6 +57,9 @@ pub struct Endpoint {
     pub engine: Engine,
     pub location: Location,
     pub password_env: Option<String>,
+    /// A password supplied by the caller (the server's encrypted credential store), used instead of
+    /// `password_env`. Never part of the spec text, never printed.
+    pub password: Option<Secret>,
     pub schema: String,
     pub ledger_schema: String,
     pub tls: TlsMode,
@@ -67,8 +75,41 @@ impl Endpoint {
                 "postgres://{}@{}:{}/{} (schema {})",
                 u.user, u.host, u.port, u.database, self.schema
             ),
+            Location::Mysql(u) => format!("{}://{}@{}:{}/{}", self.engine, u.user, u.host, u.port, self.schema),
             Location::SqliteFile(p) => format!("sqlite:{}", p.display()),
         }
+    }
+
+    /// The password to connect with: the supplied one, else the value of `password_env`, else none.
+    pub fn resolve_password(&self) -> Result<Option<String>> {
+        if let Some(p) = &self.password {
+            return Ok(Some(p.expose().to_string()));
+        }
+        match &self.password_env {
+            Some(var) => std::env::var(var)
+                .map(Some)
+                .map_err(|_| Error::precondition(format!("environment variable {var} is not set"))),
+            None => Ok(None),
+        }
+    }
+}
+
+/// A secret string whose `Debug` never shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(s: impl Into<String>) -> Self {
+        Secret(s.into())
+    }
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(***)")
     }
 }
 
@@ -294,14 +335,14 @@ pub fn parse(text: &str, base: Option<&Path>) -> Result<Spec> {
     }
     let source = endpoint(&mut cx, &raw.source, "source", base);
     let destination = endpoint(&mut cx, &raw.destination, "destination", base);
-    if let Some(s) = &source
-        && s.engine != Engine::Postgres
+    if let (Some(s), Some(d)) = (&source, &destination)
+        && let Err(why) = crate::compat::check(s.engine, d.engine)
     {
         cx.err(
             "E003",
             raw.source.span().start,
-            "v1 reads only from postgres sources",
-            None,
+            format!("{} → {} is not a supported migration path: {why}", s.engine, d.engine),
+            Some("see `weftcheck connectors` for the tested compatibility matrix"),
         );
     }
 
@@ -427,17 +468,19 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
     let engine = match r.engine.get_ref().as_str() {
         "postgres" => Engine::Postgres,
         "sqlite" => Engine::Sqlite,
+        "mysql" => Engine::Mysql,
+        "mariadb" => Engine::Mariadb,
         other => {
             cx.err(
                 "E010",
                 r.engine.span().start,
                 format!("unknown engine {other:?}"),
-                Some("postgres or sqlite"),
+                Some("postgres, mysql, mariadb or sqlite"),
             );
             return None;
         }
     };
-    let schema = r
+    let mut schema = r
         .schema
         .as_ref()
         .map(|s| s.get_ref().clone())
@@ -474,6 +517,44 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
             };
             match parse_pg_url(u.get_ref()) {
                 Ok(url) => Location::Postgres(url),
+                Err(msg) => {
+                    let hint = msg
+                        .contains("password")
+                        .then_some("put the password in an environment variable and name it with password_env");
+                    cx.err("E013", u.span().start, format!("{side}: {msg}"), hint);
+                    return None;
+                }
+            }
+        }
+        Engine::Mysql | Engine::Mariadb => {
+            if let Some(p) = &r.path {
+                cx.err(
+                    "E012",
+                    p.span().start,
+                    format!("{side}: `path` is for sqlite; {engine} uses `url`"),
+                    None,
+                );
+            }
+            if let Some(l) = &r.ledger_schema {
+                cx.err(
+                    "E012",
+                    l.span().start,
+                    format!("{side}: {engine} keeps the ledger in the destination schema (tables weftcheck_*)"),
+                    Some("remove ledger_schema: on a server with many databases a shared ledger would mix runs"),
+                );
+            }
+            let Some(u) = &r.url else {
+                cx.err("E012", e.span().start, format!("{side}: {engine} needs `url`"), None);
+                return None;
+            };
+            match parse_server_url(u.get_ref(), &["mysql://", "mariadb://"], 3306) {
+                Ok(url) => {
+                    // In MySQL a schema is a database: the URL's database is the default schema.
+                    if r.schema.is_none() {
+                        schema = url.database.clone();
+                    }
+                    Location::Mysql(url)
+                }
                 Err(msg) => {
                     let hint = msg
                         .contains("password")
@@ -525,8 +606,8 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
                 TlsMode::VerifyFull
             }
         },
-        (None, Location::Postgres(u)) if u.is_loopback() => TlsMode::Disable,
-        (None, Location::Postgres(_)) => TlsMode::VerifyFull,
+        (None, Location::Postgres(u) | Location::Mysql(u)) if u.is_loopback() => TlsMode::Disable,
+        (None, Location::Postgres(_) | Location::Mysql(_)) => TlsMode::VerifyFull,
         (None, Location::SqliteFile(_)) => TlsMode::Disable,
     };
     let ca_file = r.ca_file.as_ref().map(|c| {
@@ -549,6 +630,7 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
         engine,
         location,
         password_env: r.password_env.as_ref().map(|p| p.get_ref().clone()),
+        password: None,
         schema,
         ledger_schema,
         tls,
@@ -557,17 +639,23 @@ fn endpoint(cx: &mut Ctx, e: &Spanned<RawEndpoint>, side: &str, base: Option<&Pa
 }
 
 /// `postgres://user@host[:port]/database`. Passwords and query parameters are refused.
-pub fn parse_pg_url(s: &str) -> std::result::Result<PgUrl, String> {
-    let rest = s
-        .strip_prefix("postgres://")
-        .or_else(|| s.strip_prefix("postgresql://"))
-        .ok_or_else(|| "url must start with postgres://".to_string())?;
+pub fn parse_pg_url(s: &str) -> std::result::Result<ServerUrl, String> {
+    parse_server_url(s, &["postgres://", "postgresql://"], 5432)
+}
+
+/// `<scheme>user@host[:port]/database` for one of `schemes`. Passwords and query parameters are refused.
+pub fn parse_server_url(s: &str, schemes: &[&str], default_port: u16) -> std::result::Result<ServerUrl, String> {
+    let scheme = schemes[0];
+    let rest = schemes
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+        .ok_or_else(|| format!("url must start with {scheme}"))?;
     if rest.contains('?') || rest.contains('#') {
         return Err("url query parameters are not supported; use the spec keys (tls, schema)".into());
     }
     let (auth, hostpath) = rest
         .rsplit_once('@')
-        .ok_or_else(|| "url must name a user: postgres://user@host/db".to_string())?;
+        .ok_or_else(|| format!("url must name a user: {scheme}user@host/db"))?;
     if auth.contains(':') {
         return Err("url contains a password".into());
     }
@@ -576,7 +664,7 @@ pub fn parse_pg_url(s: &str) -> std::result::Result<PgUrl, String> {
     }
     let (hostport, db) = hostpath
         .split_once('/')
-        .ok_or_else(|| "url must name a database: postgres://user@host/db".to_string())?;
+        .ok_or_else(|| format!("url must name a database: {scheme}user@host/db"))?;
     if db.is_empty() || db.contains('/') {
         return Err("url must name exactly one database".into());
     }
@@ -594,9 +682,9 @@ pub fn parse_pg_url(s: &str) -> std::result::Result<PgUrl, String> {
     }
     let port = match port {
         Some(p) => p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?,
-        None => 5432,
+        None => default_port,
     };
-    Ok(PgUrl {
+    Ok(ServerUrl {
         user: auth.to_string(),
         host,
         port,
@@ -625,6 +713,52 @@ filter = "deleted_at is null"
 id = "id"
 email = "lower(email)"
 "#;
+
+    #[test]
+    fn mysql_and_mariadb_endpoints() {
+        let text = MINIMAL
+            .replace(
+                "engine = \"postgres\"\nurl = \"postgres://reader@127.0.0.1:5432/shop\"",
+                "engine = \"mysql\"\nurl = \"mysql://reader@127.0.0.1/shop\"",
+            )
+            .replace(
+                "engine = \"postgres\"\nurl = \"postgres://writer@db.example.com/shop_v2\"",
+                "engine = \"mariadb\"\nurl = \"mariadb://writer@db.example.com:3307/shop_v2\"",
+            );
+        let s = parse(&text, None).unwrap();
+        assert_eq!(s.source.engine, Engine::Mysql);
+        assert_eq!(s.source.schema, "shop", "a MySQL schema is the URL's database");
+        assert_eq!(s.source.tls, TlsMode::Disable);
+        assert_eq!(s.destination.tls, TlsMode::VerifyFull);
+        let Location::Mysql(u) = &s.destination.location else {
+            panic!()
+        };
+        assert_eq!((u.port, u.database.as_str()), (3307, "shop_v2"));
+        assert_eq!(s.destination.describe(), "mariadb://writer@db.example.com:3307/shop_v2");
+
+        let shared = text.replace("password_env", "ledger_schema = \"weftcheck\"\npassword_env");
+        let e = parse(&shared, None).unwrap_err();
+        assert!(
+            e.diagnostics
+                .iter()
+                .any(|d| d.code == "E012" && d.message.contains("ledger"))
+        );
+        let pw = text.replace("mysql://reader@", "mysql://reader:hunter2@");
+        let e = parse(&pw, None).unwrap_err();
+        assert!(
+            e.diagnostics
+                .iter()
+                .any(|d| d.code == "E013" && !d.message.contains("hunter2"))
+        );
+    }
+
+    #[test]
+    fn secrets_never_appear_in_debug_output() {
+        let mut s = parse(MINIMAL, None).unwrap();
+        s.destination.password = Some(Secret::new("hunter2"));
+        assert!(!format!("{s:?}").contains("hunter2"));
+        assert_eq!(s.destination.resolve_password().unwrap().as_deref(), Some("hunter2"));
+    }
 
     #[test]
     fn minimal_spec_parses_with_defaults() {

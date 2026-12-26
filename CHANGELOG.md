@@ -6,6 +6,36 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
+## Unreleased (2.0.0)
+
+### Added
+
+- **MySQL 8.4 and MariaDB 11.8 connectors** (source and destination):
+  - typed binary-protocol reads and writes;
+  - strict `sql_mode` and UTC sessions;
+  - in-schema ledger, named-lock exclusion;
+  - TLS without plaintext fallback;
+  - redaction of row values from server messages.
+- **SQLite as a source**, read-only, with strict storage-class decoding.
+- **Compatibility matrix**: 16 source → destination paths, each tested end to end against real servers
+  (`weftcheck connectors`, docs/compatibility.md). Untested pairs are refused (E003).
+- **Canonical model**:
+  - `Int8` and `Int24`;
+  - unsigned integers;
+  - fractional-second precision (`timestamp(p)`, `DATETIME(fsp)`): a value that would round is a row error.
+- **Diagnostics:** E120 (non-InnoDB destination table); E012 now covers `ledger_schema` on MySQL and MariaDB.
+- **`weftcheck-connectors` registry**, shared by every interface.
+
+### Changed
+
+- E003 now means "pair not in the compatibility matrix" (it was "source is not PostgreSQL").
+- PostgreSQL `timestamp(p)`/`time(p)` with p < 6: a value with more fractional digits is now a row error. It used
+  to be written, rounded by PostgreSQL, and reported by verification.
+
+### Fixed
+
+- The TLS test failed on Linux: PostgreSQL ignores a server key readable by others.
+
 ## 1.0.0 — 2026-12-26
 
 First release.

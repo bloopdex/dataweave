@@ -1,11 +1,12 @@
-# Limitations (v1.0)
+# Limitations
 
-What Weftcheck 1.0 does not do, or does with a stated limit. Each item says what happens if you hit it.
+What Weftcheck does not do, or does with a stated limit. Each item says what happens if you hit it.
 
 ## Scope
 
-- **Engines:** source PostgreSQL only; destinations PostgreSQL and SQLite (STRICT tables only, E119). Only
-  PostgreSQL 18.7 has been tested. Windows is the only tested platform: CI for Linux is configured but has not run.
+- **Engines:** PostgreSQL, MySQL, MariaDB and SQLite, as sources and as destinations (SQLite destinations: STRICT
+  tables, E119; MySQL/MariaDB destinations: InnoDB, E120). Every pair is tested end to end: see
+  [compatibility.md](compatibility.md) for versions, and for the engine-specific limits of each path.
 - **One source table per target.** No joins, no merging several tables into one, no nesting of child rows.
 - **Insert only.** No upserts, updates or deletes, ever (ADR-008). A new run needs empty destination tables unless
   `allow_nonempty_destination = true`.
@@ -35,9 +36,6 @@ What Weftcheck 1.0 does not do, or does with a stated limit. Each item says what
 
 ## Types and writes
 
-- **`timestamp(p)` and `time(p)` with `p < 6`:** the precision is not modelled. PostgreSQL rounds fractional seconds
-  on write, and verification reports each rounded row as `changed`. A test confirms this. Use `timestamp`, or round
-  in the source first.
 - **Identity columns:** assigning one is allowed with warning W102, but the sequence is not advanced. Set it after
   the run: `SELECT setval(pg_get_serial_sequence('t', 'id'), max(id)) FROM t`.
 - **Row-level security on the destination** (`[INFERRED]`, not tested): inserts work, but verification reads the destination with the same

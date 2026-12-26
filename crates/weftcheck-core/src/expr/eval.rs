@@ -447,6 +447,8 @@ mod tests {
             identity: None,
             generated: false,
             sequence: None,
+            unsigned: false,
+            fraction_digits: None,
         };
         Table {
             name: "src".into(),

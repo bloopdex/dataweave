@@ -162,6 +162,12 @@ pub fn discover(client: &mut Client, schema: &str, context: &str) -> Result<(Dat
             identity,
             generated: !r.get::<_, String>(7).is_empty(),
             sequence: r.get(13),
+            unsigned: false,
+            // For time, timestamp and timestamptz the type modifier is the fractional-digit precision.
+            fraction_digits: match typname.as_str() {
+                "time" | "timestamp" | "timestamptz" => u8::try_from(r.get::<_, i32>(11)).ok().filter(|p| *p < 6),
+                _ => None,
+            },
         });
     }
     for r in client.query(CONSTRAINTS, &[&schema]).map_err(err)? {

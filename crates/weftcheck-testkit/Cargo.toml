@@ -1,6 +1,6 @@
 [package]
 name = "weftcheck-testkit"
-description = "Throwaway PostgreSQL clusters for Weftcheck integration tests"
+description = "Throwaway database servers for Weftcheck integration tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 postgres.workspace = true
+mysql.workspace = true
 tempfile.workspace = true
 
 [lints]

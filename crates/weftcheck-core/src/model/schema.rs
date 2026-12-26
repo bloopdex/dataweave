@@ -7,6 +7,18 @@ use std::fmt;
 pub enum Engine {
     Postgres,
     Sqlite,
+    Mysql,
+    Mariadb,
+}
+
+impl Engine {
+    /// Every engine, in the order the compatibility matrix lists them.
+    pub const ALL: [Engine; 4] = [Engine::Postgres, Engine::Mysql, Engine::Mariadb, Engine::Sqlite];
+
+    /// MySQL and MariaDB share the protocol, SQL dialect and most type rules.
+    pub fn is_mysql_family(self) -> bool {
+        matches!(self, Engine::Mysql | Engine::Mariadb)
+    }
 }
 
 impl fmt::Display for Engine {
@@ -14,6 +26,8 @@ impl fmt::Display for Engine {
         f.write_str(match self {
             Engine::Postgres => "postgres",
             Engine::Sqlite => "sqlite",
+            Engine::Mysql => "mysql",
+            Engine::Mariadb => "mariadb",
         })
     }
 }
@@ -23,7 +37,7 @@ impl fmt::Display for Engine {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CanonicalType {
     Bool,
-    /// Signed integer of 16, 32 or 64 bits.
+    /// Integer of 8, 16, 24, 32 or 64 bits; signed unless the column is `unsigned`.
     Int {
         bits: u8,
     },
@@ -126,6 +140,11 @@ pub struct Column {
     pub generated: bool,
     /// Name of a sequence that supplies this column's default (serial columns and identities).
     pub sequence: Option<String>,
+    /// MySQL `UNSIGNED`: the value range is 0 to 2^bits - 1 (for `Int`) or non-negative (for `Decimal`).
+    pub unsigned: bool,
+    /// Fractional-second digits a time, timestamp or timestamptz column keeps (`timestamp(3)`, `DATETIME(6)`);
+    /// `None` means microseconds. A value with more digits is a row error: storing it would round.
+    pub fraction_digits: Option<u8>,
 }
 
 impl Column {

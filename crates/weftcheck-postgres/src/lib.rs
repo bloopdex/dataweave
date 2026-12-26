@@ -32,10 +32,8 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
         .dbname(&url.database)
         .application_name("weftcheck")
         .connect_timeout(Duration::from_secs(10));
-    if let Some(var) = &ep.password_env {
-        // The password exists only in this Config; it is never formatted, logged or stored.
-        let pw =
-            std::env::var(var).map_err(|_| Error::precondition(format!("environment variable {var} is not set")))?;
+    // The password exists only in this Config; it is never formatted, logged or stored.
+    if let Some(pw) = ep.resolve_password()? {
         cfg.password(pw);
     }
     let mut client = match ep.tls {

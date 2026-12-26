@@ -16,6 +16,9 @@ use weftcheck_core::plan::TargetPlan;
 use weftcheck_core::spec::{Endpoint, Location};
 use weftcheck_core::{Error, ErrorKind, Result};
 
+mod source;
+pub use source::SqliteSource;
+
 pub const LEDGER_FORMAT: i64 = 1;
 
 pub struct SqliteDestination {
@@ -29,17 +32,23 @@ fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-fn open(path: &PathBuf) -> Result<Connection> {
+fn open(path: &PathBuf, read_only: bool) -> Result<Connection> {
     if !path.exists() {
         return Err(
-            Error::precondition(format!("SQLite database {} does not exist", path.display())).with_hint(
-                "Weftcheck does not create the destination: create the database and its STRICT tables first (ADR-008)",
-            ),
+            Error::precondition(format!("SQLite database {} does not exist", path.display())).with_hint(if read_only {
+                "check the path in the spec"
+            } else {
+                "Weftcheck does not create the destination: create the database and its STRICT tables first (ADR-008)"
+            }),
         );
     }
     let conn = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        if read_only {
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        },
     )
     .map_err(|e| Error::connection(format!("sqlite:{}: {e}", path.display())))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))
@@ -47,6 +56,10 @@ fn open(path: &PathBuf) -> Result<Connection> {
     // Enforce declared foreign keys, as PostgreSQL does.
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(|e| sql_error(e, path))?;
+    if read_only {
+        conn.pragma_update(None, "query_only", true)
+            .map_err(|e| sql_error(e, path))?;
+    }
     Ok(conn)
 }
 
@@ -113,7 +126,7 @@ impl SqliteDestination {
             return Err(Error::internal("SQLite adapter given a non-SQLite endpoint"));
         };
         Ok(SqliteDestination {
-            conn: open(path)?,
+            conn: open(path, false)?,
             path: path.clone(),
             lock: None,
         })
@@ -215,6 +228,8 @@ impl Destination for SqliteDestination {
                     identity: None,
                     generated: *hidden == 2 || *hidden == 3,
                     sequence: None,
+                    unsigned: false,
+                    fraction_digits: None,
                 })
                 .collect();
             let indexes: Vec<String> = self.rows(
@@ -635,7 +650,7 @@ impl Destination for SqliteDestination {
     }
 
     fn reconnect(&mut self) -> Result<()> {
-        self.conn = open(&self.path)?;
+        self.conn = open(&self.path, false)?;
         Ok(())
     }
 }

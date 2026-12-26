@@ -7,6 +7,9 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod mysql;
+pub use mysql::{Flavor, MyServer};
+
 pub struct PgCluster {
     bin: PathBuf,
     dir: tempfile::TempDir,
@@ -29,7 +32,7 @@ fn find_bin() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).find(|p| p.join(exe("initdb")).exists()))
 }
 
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .map(|a| a.port())

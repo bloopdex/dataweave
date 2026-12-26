@@ -9,28 +9,58 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
-    env:
-      WEFTCHECK_REQUIRE_PG: "1"
-      CARGO_TERM_COLOR: always
+  lint:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - name: Locate the runner's PostgreSQL binaries (Linux)
-        if: runner.os == 'Linux'
-        run: echo "WEFTCHECK_PG_BIN=$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)")" >> "$GITHUB_ENV"
-      - name: Locate the runner's PostgreSQL binaries (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: echo "WEFTCHECK_PG_BIN=$env:PGBIN" >> $env:GITHUB_ENV
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  # Real servers only: PostgreSQL from the runner image, MySQL and MariaDB as service containers. The containers are
+  # throwaway, so root has no password; the tests connect as a password-authenticated user the testkit creates.
+  test-linux:
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s
+          --health-retries 30
+    env:
+      WEFTCHECK_REQUIRE_PG: "1"
+      WEFTCHECK_REQUIRE_MYSQL: "1"
+      WEFTCHECK_MYSQL_URL: root@127.0.0.1:3306
+      WEFTCHECK_MARIADB_URL: root@127.0.0.1:3307
+    steps:
+      - uses: actions/checkout@v5
+      - name: Locate the runner's PostgreSQL binaries
+        run: echo "WEFTCHECK_PG_BIN=$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)")" >> "$GITHUB_ENV"
       - run: cargo test --workspace --all-features
+
+  test-windows:
+    runs-on: windows-2025
+    env:
+      WEFTCHECK_REQUIRE_PG: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Locate the runner's PostgreSQL binaries
+        shell: pwsh
+        run: echo "WEFTCHECK_PG_BIN=$env:PGBIN" >> $env:GITHUB_ENV
+      - run: cargo test --workspace --all-features
+
   supply-chain:
     runs-on: ubuntu-24.04
     steps:

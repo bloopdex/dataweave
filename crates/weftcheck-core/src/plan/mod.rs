@@ -490,6 +490,16 @@ fn prepare<'a>(cx: &mut Ctx, t: &'a TargetSpec, source: &'a Dataset, dest: &'a D
         );
         ok = false;
     }
+    if dest.engine.is_mysql_family() && !dst.strict {
+        cx.err(
+            "E120",
+            &t.table,
+            0,
+            format!("{} table {:?} is not transactional (InnoDB)", dest.engine, dst.name),
+            Some("each batch and its ledger record must commit together; convert it with ENGINE=InnoDB".into()),
+        );
+        ok = false;
+    }
 
     // Source key.
     let names: Vec<(String, &Located<String>)> = match &t.source_key {

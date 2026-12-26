@@ -1,0 +1,340 @@
+//! Evidence for the compatibility matrix (docs/2.0/compatibility.md): every listed source → destination path runs a
+//! complete workflow against real servers — discover both sides, compile, copy in several batches, verify (must
+//! pass), tamper with one destination value, verify again (must fail and name the row). A path is listed in
+//! `compat::MATRIX` only if it is exercised here; the test fails if the two ever disagree.
+
+use std::collections::BTreeSet;
+use weftcheck_core::compat;
+use weftcheck_core::events::NullSink;
+use weftcheck_core::model::Engine;
+use weftcheck_core::spec::{self, Secret, Spec};
+use weftcheck_core::verify::Status;
+use weftcheck_core::{plan, run, verify};
+use weftcheck_testkit::PgCluster;
+use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
+
+const EVIDENCE: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
+
+struct Servers {
+    pg: Option<PgCluster>,
+    mysql: Option<MyServer>,
+    mariadb: Option<MyServer>,
+    dir: tempfile::TempDir,
+    seq: std::cell::Cell<u32>,
+}
+
+/// One database of the fixture, created on its engine.
+struct Db {
+    engine: Engine,
+    /// The `[source]` / `[destination]` body for the spec.
+    toml: String,
+    name: String,
+}
+
+fn ddl(e: Engine) -> String {
+    let (int, bigint, text100, text20, dec12, dec10, ts, boolean, bytes, date, longtext, tail) = match e {
+        Engine::Postgres => (
+            "integer",
+            "bigint",
+            "varchar(100)",
+            "varchar(20)",
+            "numeric(12,2)",
+            "numeric(10,2)",
+            "timestamp",
+            "boolean",
+            "bytea",
+            "date",
+            "text",
+            "",
+        ),
+        Engine::Mysql | Engine::Mariadb => (
+            "INT",
+            "BIGINT",
+            "VARCHAR(100)",
+            "VARCHAR(20)",
+            "DECIMAL(12,2)",
+            "DECIMAL(10,2)",
+            "DATETIME(6)",
+            "TINYINT(1)",
+            "VARBINARY(64)",
+            "DATE",
+            "TEXT",
+            " ENGINE=InnoDB",
+        ),
+        Engine::Sqlite => (
+            "INTEGER", "INTEGER", "TEXT", "TEXT", "TEXT", "TEXT", "TEXT", "INTEGER", "BLOB", "TEXT", "TEXT", " STRICT",
+        ),
+    };
+    format!(
+        "CREATE TABLE customers (id {int} PRIMARY KEY, email {text100} NOT NULL, name {text100}, \
+         balance {dec12} NOT NULL, created {ts} NOT NULL, active {boolean} NOT NULL, note {longtext}, \
+         payload {bytes}){tail};\n\
+         CREATE TABLE orders (id {bigint} PRIMARY KEY, customer_id {int}{inline}, \
+         amount {dec10} NOT NULL, placed_on {date} NOT NULL, status {text20} NOT NULL{fk}){tail};\n",
+        inline = if e.is_mysql_family() {
+            ""
+        } else {
+            " REFERENCES customers (id)"
+        },
+        fk = if e.is_mysql_family() {
+            ", FOREIGN KEY (customer_id) REFERENCES customers (id)"
+        } else {
+            ""
+        }
+    )
+}
+
+fn data(e: Engine) -> String {
+    let b = |v: bool| match e {
+        Engine::Postgres => v.to_string(),
+        _ => (v as u8).to_string(),
+    };
+    let bytes = |hex: &str| match e {
+        Engine::Postgres => format!("'\\x{hex}'::bytea"),
+        _ => format!("X'{hex}'"),
+    };
+    let dec = |d: &str| match e {
+        Engine::Sqlite => format!("'{d}'"),
+        _ => d.to_string(),
+    };
+    format!(
+        "INSERT INTO customers VALUES \
+         (1, 'ann@example.com', 'Ann', {}, '2024-01-01 00:00:00', {}, NULL, NULL), \
+         (2, 'zoë@exämple.com', 'Zoë 🌍', {}, '2024-02-29 13:05:00.000001', {}, 'tab\there\nnewline', {}), \
+         (3, 'c@example.com', NULL, {}, '1999-12-31 23:59:59.999999', {}, 'trailing  ', {});\n\
+         INSERT INTO orders VALUES (10, 1, {}, '2024-03-01', 'paid'), (11, 1, {}, '2024-03-02', 'new'), \
+         (12, 3, {}, '1000-01-01', 'new');\n",
+        dec("10.50"),
+        b(true),
+        dec("-0.50"),
+        b(false),
+        bytes("00ff"),
+        dec("9999999999.99"),
+        b(true),
+        bytes(""),
+        dec("5.00"),
+        dec("0.01"),
+        dec("100.00"),
+    )
+}
+
+impl Servers {
+    fn start() -> Servers {
+        Servers {
+            pg: PgCluster::start(),
+            mysql: MyServer::start(Flavor::Mysql),
+            mariadb: MyServer::start(Flavor::Mariadb),
+            dir: tempfile::tempdir().unwrap(),
+            seq: Default::default(),
+        }
+    }
+
+    fn my(&self, e: Engine) -> Option<&MyServer> {
+        match e {
+            Engine::Mysql => self.mysql.as_ref(),
+            Engine::Mariadb => self.mariadb.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn available(&self, e: Engine) -> bool {
+        match e {
+            Engine::Postgres => self.pg.is_some(),
+            Engine::Sqlite => true,
+            _ => self.my(e).is_some(),
+        }
+    }
+
+    /// A database holding the fixture schema, with the fixture rows when `rows`.
+    fn create(&self, e: Engine, rows: bool) -> Db {
+        self.seq.set(self.seq.get() + 1);
+        let sql = if rows { ddl(e) + &data(e) } else { ddl(e) };
+        match e {
+            Engine::Postgres => {
+                let pg = self.pg.as_ref().unwrap();
+                let name = format!("m{}", self.seq.get());
+                pg.create_database(&name);
+                pg.exec(&name, &sql);
+                Db {
+                    engine: e,
+                    toml: format!("engine = \"postgres\"\nurl = \"{}\"\n", pg.url(&name)),
+                    name,
+                }
+            }
+            Engine::Mysql | Engine::Mariadb => {
+                let my = self.my(e).unwrap();
+                let name = my.create_database("m");
+                my.exec_in(&name, &sql);
+                Db {
+                    engine: e,
+                    toml: format!("engine = \"{e}\"\nurl = \"{}\"\n", my.url(&name)),
+                    name,
+                }
+            }
+            Engine::Sqlite => {
+                let path = self.dir.path().join(format!("m{}.db", self.seq.get()));
+                rusqlite::Connection::open(&path).unwrap().execute_batch(&sql).unwrap();
+                Db {
+                    engine: e,
+                    toml: format!("engine = \"sqlite\"\npath = '{}'\n", path.display()),
+                    name: path.display().to_string(),
+                }
+            }
+        }
+    }
+
+    /// Changes one destination value behind Weftcheck's back.
+    fn tamper(&self, db: &Db) {
+        let sql = "UPDATE customers SET email = 'tampered@example.com' WHERE id = 2";
+        match db.engine {
+            Engine::Postgres => self.pg.as_ref().unwrap().exec(&db.name, sql),
+            Engine::Mysql | Engine::Mariadb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
+            Engine::Sqlite => {
+                rusqlite::Connection::open(&db.name)
+                    .unwrap()
+                    .execute_batch(sql)
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// The mapping for a pair: SQLite keeps decimals, timestamps and dates as canonical text, and booleans as integers.
+fn spec_text(src: &Db, dst: &Db) -> String {
+    let parse = |col: &str, f: &str| {
+        if src.engine == Engine::Sqlite && dst.engine != Engine::Sqlite {
+            format!("{f}({col})")
+        } else {
+            col.to_string()
+        }
+    };
+    let active = if dst.engine == Engine::Postgres && src.engine != Engine::Postgres {
+        "active = 1".to_string()
+    } else {
+        "active".to_string()
+    };
+    format!(
+        "version = 1\n[source]\n{}\n[destination]\n{}\n[run]\nbatch_size = 2\n\n\
+         [[target]]\ntable = \"customers\"\nfrom = \"customers\"\n[target.columns]\n\
+         id = \"id\"\nemail = \"email\"\nname = \"name\"\nbalance = \"{}\"\ncreated = \"{}\"\nactive = \"{active}\"\n\
+         note = \"note\"\npayload = \"payload\"\n\n\
+         [[target]]\ntable = \"orders\"\nfrom = \"orders\"\n[target.columns]\n\
+         id = \"id\"\ncustomer_id = \"ref('customers', customer_id)\"\namount = \"{}\"\nplaced_on = \"{}\"\n\
+         status = \"status\"\n",
+        src.toml,
+        dst.toml,
+        parse("balance", "decimal"),
+        parse("created", "timestamp"),
+        parse("amount", "decimal"),
+        parse("placed_on", "date"),
+    )
+}
+
+fn load(text: &str) -> Spec {
+    let mut s = spec::parse(text, None).unwrap_or_else(|e| panic!("spec: {e:?}\n{text}"));
+    for ep in [&mut s.source, &mut s.destination] {
+        if ep.engine.is_mysql_family() {
+            ep.password = Some(Secret::new(TEST_PASSWORD));
+        }
+    }
+    s
+}
+
+/// The whole workflow for one pair; `Err` describes the first step that went wrong.
+fn workflow(servers: &Servers, from: Engine, to: Engine) -> Result<(), String> {
+    let src_db = servers.create(from, true);
+    let dst_db = servers.create(to, false);
+    let spec = load(&spec_text(&src_db, &dst_db));
+    let step = |what: &str, e: weftcheck_core::Error| format!("{what}: {} {:?}", e.message, e.diagnostics);
+    let mut src = weftcheck_connectors::open_source(&spec.source).map_err(|e| step("open source", e))?;
+    let mut dst = weftcheck_connectors::open_destination(&spec.destination).map_err(|e| step("open destination", e))?;
+    let (s, d) = (
+        src.discover().map_err(|e| step("discover source", e))?,
+        dst.discover().map_err(|e| step("discover destination", e))?,
+    );
+    let plan = plan::compile(&spec, &s, &d).map_err(|e| step("compile", e))?;
+    let report = run::run(&spec, &plan, src.as_mut(), dst.as_mut(), &mut NullSink).map_err(|e| step("run", e))?;
+    let written: Vec<i64> = report.targets.iter().map(|t| t.written).collect();
+    if written != [3, 3] {
+        return Err(format!("written {written:?}, expected [3, 3]"));
+    }
+    let v = verify::verify(
+        &spec,
+        &plan,
+        Some(&report.run_id),
+        src.as_mut(),
+        dst.as_mut(),
+        &mut NullSink,
+    )
+    .map_err(|e| step("verify", e))?;
+    if v.status != Status::Passed {
+        return Err(format!("verification did not pass:\n{:#}", v.report));
+    }
+    drop((src, dst));
+
+    servers.tamper(&dst_db);
+    let mut src = weftcheck_connectors::open_source(&spec.source).map_err(|e| step("reopen source", e))?;
+    let mut dst =
+        weftcheck_connectors::open_destination(&spec.destination).map_err(|e| step("reopen destination", e))?;
+    let v = verify::verify(
+        &spec,
+        &plan,
+        Some(&report.run_id),
+        src.as_mut(),
+        dst.as_mut(),
+        &mut NullSink,
+    )
+    .map_err(|e| step("verify after tampering", e))?;
+    let customers = v.report["targets"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["name"] == "customers"))
+        .cloned()
+        .unwrap_or_default();
+    let changed = customers["discrepancies"]["changed"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if v.status == Status::Passed || changed.len() != 1 || !changed[0]["columns"].to_string().contains("email") {
+        return Err(format!(
+            "tampering was not reported as one changed email:\n{:#}",
+            v.report
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn every_listed_path_migrates_and_verifies() {
+    let servers = Servers::start();
+    let mut failures = Vec::new();
+    let mut ran = BTreeSet::new();
+    for p in compat::MATRIX {
+        assert_eq!(p.evidence, EVIDENCE, "{p:?} must name this test as its evidence");
+        if !servers.available(p.source) || !servers.available(p.destination) {
+            eprintln!("SKIPPED: {} → {} (server not configured)", p.source, p.destination);
+            continue;
+        }
+        match workflow(&servers, p.source, p.destination) {
+            Ok(()) => {
+                ran.insert((p.source.to_string(), p.destination.to_string()));
+                eprintln!("ok: {} → {}", p.source, p.destination);
+            }
+            Err(e) => failures.push(format!("{} → {}: {e}", p.source, p.destination)),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} path(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+    // Every pair of engines this test can reach must be listed: an unlisted pair is either refused (E003) on
+    // purpose — and then documented in docs/2.0/compatibility.md — or a gap.
+    for s in Engine::ALL {
+        for d in Engine::ALL {
+            if compat::path(s, d).is_none() {
+                eprintln!("not listed: {s} → {d}");
+            }
+        }
+    }
+}

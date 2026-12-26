@@ -15,15 +15,15 @@ compiler gains a code without a corpus case.
 |---|---|---|
 | E001 | TOML syntax error, or an unknown key | the message names the key or token |
 | E002 | `version` is not 1 | this Weftcheck reads `version = 1` |
-| E003 | source engine is not `postgres` | v1 reads only from PostgreSQL |
+| E003 | the source → destination pair is not in the tested compatibility matrix | see `weftcheck connectors` and docs/compatibility.md |
 | E004 | `batch_size` outside 1…100000, or negative `max_rejected_rows` | |
 | E005 | `on_row_error` is not `fail` or `reject` | |
 | E006 | no `[[target]]`, or a target without `[target.columns]` | |
 | E007 | two targets write the same destination table | one target per destination table |
 | E008 | an invariant has neither `source` nor `expect` | |
-| E010 | unknown engine | `postgres` or `sqlite` |
+| E010 | unknown engine | `postgres`, `mysql`, `mariadb` or `sqlite` |
 | E011 | `password_env` is not a valid environment variable name | |
-| E012 | wrong keys for the engine (`url` for PostgreSQL, `path` for SQLite) | |
+| E012 | wrong keys for the engine (`url` for PostgreSQL, MySQL and MariaDB, `path` for SQLite; `ledger_schema` for MySQL/MariaDB, whose ledger lives in the destination schema) | |
 | E013 | malformed URL, **or a URL containing a password** | put the password in the variable named by `password_env`; the password is never echoed |
 | E014 | `tls` is not `disable`, `require` or `verify-full`; `ca_file` without `verify-full` | |
 
@@ -48,6 +48,7 @@ compiler gains a code without a corpus case.
 | E115 | `drop_relationships` names a foreign key that does not exist | |
 | E116 | `filter` is not a Bool expression | |
 | E119 | SQLite destination table is not STRICT | recreate it with `STRICT`: non-STRICT affinity silently converts values |
+| E120 | MySQL or MariaDB destination table is not InnoDB | each batch and its ledger record must commit together: `ALTER TABLE … ENGINE=InnoDB` |
 
 ## Warnings (W1xx)
 

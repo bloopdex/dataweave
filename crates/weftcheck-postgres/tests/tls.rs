@@ -16,6 +16,7 @@ fn endpoint(pg: &PgCluster, tls: TlsMode, ca_file: Option<&Path>) -> Endpoint {
         password_env: None,
         schema: "public".into(),
         ledger_schema: "weftcheck".into(),
+        password: None,
         tls,
         ca_file: ca_file.map(Path::to_path_buf),
     }
