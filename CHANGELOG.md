@@ -6,6 +6,20 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
+## Unreleased
+
+### Changed
+
+- **The PostgreSQL connector identifies every server before using it** (ADR-015). A connection is refused, with
+  the engine to use, unless the server is the configured engine: `engine = "postgres"` on CockroachDB, or
+  `engine = "cockroachdb"` on PostgreSQL, now fails at connect. CockroachDB's advisory locks do not exclude, so
+  before this, two runs against a CockroachDB destination configured as `postgres` could both take the run lock.
+  YugabyteDB, Aurora PostgreSQL and forks whose banner names them (Redshift, Greenplum, Materialize, RisingWave,
+  QuestDB, CrateDB) are named and refused. A server whose identity signals contradict each other is refused as
+  ambiguous.
+  - **Upgrading:** a spec or saved connection that named the wrong engine stops working, with the right engine in
+    the hint. Nothing else changes.
+
 ## 3.0.0
 
 Weftcheck 3.0 grows from four engines to ten: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey join
