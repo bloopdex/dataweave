@@ -45,6 +45,7 @@ Versions tested:
 | MariaDB | 11.8.10 | `mariadb:11.8` service container |
 | SQLite | bundled with `rusqlite` | bundled with `rusqlite` |
 | CockroachDB | 26.4.3 (official Windows binary, secure mode) | 26.4.3 (official Linux binary, secure mode; also on windows-2025) |
+| YugabyteDB | not available (no Windows build) | 2026.1.3.3 (`yugabytedb/yugabyte` pinned by digest, one node, secure mode) |
 | SQL Server | not available (container only) | 2022 CU27 (`mcr.microsoft.com/mssql/server` pinned by digest, Developer edition) |
 | TiDB | not available (no Windows build) | 8.5.8 (`pingcap/tidb` pinned by digest, `auto-tls`) |
 | MongoDB | 8.0.40 (official Windows build, single-node replica set) | 8.0.40 (official Linux build, pinned by SHA-256, single-node replica set; also on windows-2025) |

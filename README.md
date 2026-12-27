@@ -43,19 +43,19 @@ What it guarantees:
 
 ## Engines
 
-Ten engines, each a source and a destination: PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server,
-MongoDB, Redis and Valkey. A source and destination pair is accepted only when it is one of the 68 paths in
+Eleven engines, each a source and a destination: PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB,
+SQL Server, MongoDB, Redis and Valkey. A source and destination pair is accepted only when it is one of the 85 paths in
 [docs/compatibility.md](docs/compatibility.md), and every one of them has a migrate-and-verify test against real
 servers. Paths to and from MongoDB, Redis and Valkey are supported with limitations, which each path lists. Any
 other pair is refused before anything runs (E003).
 
-`weftcheck connectors` prints the engines, their capabilities and the matrix. It also lists 31 engines that were
+`weftcheck connectors` prints the engines, their capabilities and the matrix. It also lists 30 engines that were
 evaluated and are not available, each with its status (planned, evaluated and deferred, needs research, or
 unsupported) and the reason. [docs/3.0/ecosystem-research.md](docs/3.0/ecosystem-research.md) gives the evidence.
 
 Linux CI runs every engine, with each server required. Windows CI requires PostgreSQL, SQLite, CockroachDB and
-MongoDB; a Windows workstation can add MySQL and MariaDB. Engines without a Windows build (TiDB, SQL Server,
-Redis, Valkey) are reported there as `SKIPPED`, never as passed ([docs/testing.md](docs/testing.md)).
+MongoDB; a Windows workstation can add MySQL and MariaDB. Engines without a Windows build (YugabyteDB, TiDB,
+SQL Server, Redis, Valkey) are reported there as `SKIPPED`, never as passed ([docs/testing.md](docs/testing.md)).
 
 ## Dashboard
 

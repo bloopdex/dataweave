@@ -15,8 +15,8 @@ Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where 
 
 ## Supported
 
-- PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey: the 68 paths in
-  [compatibility.md](compatibility.md).
+- PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB, SQL Server, MongoDB, Redis and Valkey: the 85
+  paths in [compatibility.md](compatibility.md).
 - The CLI commands. Capabilities are in CHANGELOG.md; the contract is in cli.md and spec-language.md.
 - `weftcheck-server` and the dashboard ([server.md](server.md), [api.md](api.md)).
 - Tested on Linux CI with every engine required, and on Windows CI with PostgreSQL, SQLite, CockroachDB and
@@ -28,8 +28,8 @@ All limitations are in [limitations.md](limitations.md). These need a decision o
 
 | Issue | Impact | Next step |
 |---|---|---|
-| YugabyteDB is evaluated, not registered | it is refused (E010) | the ADR-013 requirements, then [3.0/ecosystem-research.md](3.0/ecosystem-research.md) §7 |
-| Engines without a Windows build | TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
+| YugabyteDB evidence is from one node | multi-node behaviour (leader moves, tablet splits, clock skew across nodes) is untested | a multi-node CI cluster ([3.1/yugabytedb.md](3.1/yugabytedb.md)) |
+| Engines without a Windows build | YugabyteDB, TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
 | argon2 0.6 and chacha20poly1305 0.11 (PRs #12, #14) | the dependency updates stay open | known-answer vectors proving existing hashes and sealed secrets still open, then merge |
 | `timestamp(p)`/`time(p)` precision not modelled | rounding is caught by verification, not refused before writing | model the precision in `CanonicalType` and add a runtime check |
 | A schema change refusing a resume is named, not diffed | the user must find the change | store `Plan::describe()` in the ledger (ledger format 2) and diff it |

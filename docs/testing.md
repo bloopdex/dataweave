@@ -91,7 +91,7 @@ instead, and CI sets every one, so a missing database never passes silently.
 | CockroachDB | `WEFTCHECK_CRDB_BIN` (the directory holding `cockroach`), `WEFTCHECK_REQUIRE_CRDB=1` | a secure-mode single node with its own CA; root works through `cockroach sql` with a client certificate, and tests connect as a password user over TLS. CI downloads the official binary and checks a pinned SHA-256. |
 | MongoDB | `WEFTCHECK_MONGOD_BIN` (the directory holding `mongod`), `WEFTCHECK_REQUIRE_MONGODB=1` | a single-node replica set (`rs0`) with a key file, authentication and TLS from its own RSA CA, started in a temporary directory. The root user is created through the localhost exception, and tests connect as a least-privilege user. CI downloads the official build (Linux and Windows) and checks a pinned SHA-256. |
 | Redis, Valkey | `WEFTCHECK_REDIS_BIN` / `WEFTCHECK_VALKEY_BIN` (the directory holding `redis-server` / `valkey-server`), `WEFTCHECK_REQUIRE_REDIS=1` / `WEFTCHECK_REQUIRE_VALKEY=1` | a standalone server per test in a temporary directory, without persistence, on two loopback ports: plaintext, and TLS with a certificate from its own CA. The `default` user has a fixed throwaway test password (as in the other test kits) and does setup; tests connect as `weft`, an ACL user with only the destination rules of docs/connectors/redis.md. The start waits at most 30 s for `PING`, fails with the log tail if the server exits, and shuts it down with `SHUTDOWN NOSAVE` (then kills it) afterwards. CI builds Redis 8.12.2 from the release tarball (SHA-256 checked against redis/redis-hashes, `make -C src BUILD_TLS=yes`: the server only, without the bundled modules) and downloads the official Valkey 9.2.2 build (SHA-256 checked); neither has a Windows build. |
-| YugabyteDB (evaluation only) | `WEFTCHECK_YB_URL` (`user@host:port`), `WEFTCHECK_REQUIRE_YB=1` | an existing server only: CI starts `yugabytedb/yugabyte:2026.1.3.3-b3`, pinned by digest, one node with `yugabyted`, on Linux. `crates/weftcheck-connectors/tests/yugabyte.rs` waits at most 180 s for a YSQL session, then prints one `finding:` line per check (ADR-013); it is not evidence for a supported path. |
+| YugabyteDB | `WEFTCHECK_YB_CONTAINER` (the name of a running container), `WEFTCHECK_REQUIRE_YB=1` | an existing server only (no Windows build; about a minute to start, so the tests share it): CI starts `yugabytedb/yugabyte:2026.1.3.3-b3`, pinned by digest, one node with `yugabyted start --secure` on the host network, so its generated certificate names 127.0.0.1. Setup runs as the `yugabyte` superuser through `ysqlsh` inside the container, which reads the generated password there; the CA is copied out with `docker cp`. Tests connect as a password user over TLS, each in its own databases. The testkit waits at most 240 s for a YSQL session. |
 
 ### `ci/engines.sh`
 
@@ -100,7 +100,7 @@ it with Git Bash on Windows.
 
 | Command | What it does |
 |---|---|
-| `ci/engines.sh list [--porcelain]` | Each engine, whether this machine is configured for it, the platforms it runs on, and the variables that configure it. YugabyteDB is listed as `evaluation`, not as an engine. |
+| `ci/engines.sh list [--porcelain]` | Each engine, whether this machine is configured for it, the platforms it runs on, and the variables that configure it. An evaluated engine would be listed as `evaluation`; none is now. |
 | `ci/engines.sh ci` | The engines each CI job requires, read from the `WEFTCHECK_REQUIRE_*` variables in `.github/workflows/ci.yml`. |
 | `ci/engines.sh run ENGINE...` | Runs those engines' test targets, then the cross-engine matrix, with their `REQUIRE` variables set. A missing engine fails before cargo starts. |
 | `ci/engines.sh available [--require ENGINE]...` | Runs every configured engine and prints `SKIP:` for each of the others. A `--require`d engine that is missing fails. |
@@ -114,7 +114,7 @@ it with Git Bash on Windows.
 - **MySQL and MariaDB** share `WEFTCHECK_REQUIRE_MYSQL`, so the script runs either one only when both are
   configured.
 - **Script tests:** `weftcheck-connectors/tests/engines_script.rs` checks that the script's table is
-  `Engine::ALL`, plus the YugabyteDB evaluation. It also checks the detection, the exit codes, and that a missing
+  `Engine::ALL`, plus any evaluation rows (each must be a candidate). It also checks the detection, the exit codes, and that a missing
   required engine stops the run before any test. CI runs it on Linux and Windows, and runs `shellcheck`.
 
 Per-connector suites:
@@ -125,6 +125,15 @@ Per-connector suites:
   - a wrong password refused, with neither password in any output;
   - the run lock;
   - a process abort at every failpoint, then an exact resume.
+- `weftcheck-cli/tests/yugabyte.rs` covers the same for YugabyteDB, and also:
+  - a range-sharded source copied into hash-sharded destination tables;
+  - a hash-sharded source refused (E122), and `engine = "postgres"` on YugabyteDB refused with nothing written;
+  - a SELECT-only role as the source;
+  - a destination without advisory locks (`yb_enable_advisory_locks = off`) refused.
+- `weftcheck-connectors/tests/identity.rs` checks that PostgreSQL and CockroachDB servers are each refused under the
+  other's engine name (ADR-015).
+- `ci/bench/postgres-family.sh` (Linux, Docker) times copy and verification between PostgreSQL and YugabyteDB; it is
+  a benchmark, not a test ([3.1/benchmarks.md](3.1/benchmarks.md)).
 - `weftcheck-redis/tests/redis.rs` runs on both servers and across them (docs/compatibility.md lists what it
   covers), comparing every key with the servers' own commands (`TYPE`, `PEXPIRETIME`, `GET`, `HGETALL`, `LRANGE`,
   `SMEMBERS`, `ZRANGE`, `XRANGE`, `XINFO STREAM`), not through the connector.
