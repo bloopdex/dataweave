@@ -9,7 +9,8 @@
   - **CI test**: a test in `cargo test --workspace` with `WEFTCHECK_REQUIRE_YB=1`; a missing server fails it.
   - **Lab**: a throwaway workflow on the `lab/yb-3.1` branch (never merged) that prints raw observations. Runs
     52020034188 (identity, flags, plans, snapshot latency), 52020558753 (privileges, read restarts, secure mode),
-    52031408224 and 52032121047 (snapshot modes against a writer, key-range pages, benchmarks).
+    52031408224 and 52032121047 (snapshot modes against a writer, key-range pages, benchmarks), 52035146797 (a
+    server started with advisory locks off, without yugabyted, which forces them on).
   - **Docs**: YugabyteDB's documentation, cited.
 
 ## ADR-013 requirements
@@ -20,7 +21,7 @@
 | Identity: `postgres` refuses YugabyteDB, hint `yugabytedb` | same | CI: `a_hash_sharded_source_is_refused_and_postgres_is_not_yugabytedb` (nothing written to the destination) | done, CI test |
 | Snapshots: read-only, deferrable | `SERIALIZABLE, READ ONLY, DEFERRABLE` (below) | lab 52031408224; CI suite runs every verification in it | done, CI test + lab |
 | Minimum version 2025.1 | refused at connect, with the reason | unit tests (2.20, 2024.1, 2024.2 refused; 2025.1, 2025.2, 2026.1 accepted) | done, unit test; only 2026.1.3.3 run for real |
-| Advisory-lock flag | a destination where an advisory lock is refused is itself refused (the connector tries one; the setting `yb_enable_advisory_locks` does not follow the flag) | lab: a server started with `ysql_yb_enable_advisory_locks=false` (the flag cannot be changed per database: "cannot be changed now"); CI: `only_one_run_holds_the_lock` shows the lock excludes | done; refusal lab-tested (run LAB_RUN_ID), exclusion CI-tested |
+| Advisory-lock flag | a destination where an advisory lock is refused is itself refused (the connector tries one; the setting `yb_enable_advisory_locks` does not follow the flag) | lab: a server started with `ysql_yb_enable_advisory_locks=false` (the flag cannot be changed per database: "cannot be changed now"); CI: `only_one_run_holds_the_lock` shows the lock excludes | done; refusal lab-tested (run 52035146797: "advisory locks are disabled", exit 2), exclusion CI-tested |
 | Hash-key decision | source: E122; destination: accepted | lab EXPLAIN and page timings (below); CI: E122 refusal, range source into hash destination | done, CI test + lab |
 | CLI suite like CockroachDB's | `crates/weftcheck-cli/tests/yugabyte.rs` | types, TLS `disable`/`verify-full` without CA/`require`, wrong password never shown, SELECT-only source role, lock, a crash at every failpoint with an exact resume, tamper | done, CI test |
 | Matrix: every listed path | 17 paths in `compat::MATRIX` | `tests/matrix.rs` runs each against the secure server | done, CI test |
