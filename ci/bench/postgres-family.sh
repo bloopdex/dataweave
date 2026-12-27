@@ -60,10 +60,10 @@ DATA="INSERT INTO t SELECT g, md5(g::text) || '-x', g * 0.01, TIMESTAMPTZ '2024-
 create() { # ENGINE KEY NAME [data]
   if [ "$1" = pg ]; then
     pg -d postgres -c "CREATE DATABASE $3"
-    { ddl pg "$2"; [ -n "${4:-}" ] && echo "$DATA"; } | pg -d "$3"
+    { ddl pg "$2"; if [ -n "${4:-}" ]; then echo "$DATA"; fi; } | pg -d "$3"
   else
     echo "CREATE DATABASE $3" | yb yugabyte
-    { ddl yb "$2"; [ -n "${4:-}" ] && echo "$DATA"; } | yb "$3"
+    { ddl yb "$2"; if [ -n "${4:-}" ]; then echo "$DATA"; fi; } | yb "$3"
   fi
 }
 
@@ -101,6 +101,7 @@ for c in "pg - pg -" "pg - yb hash" "pg - yb range" "yb range pg -" "yb range yb
     dst="d$n"
     create "$de" "$dk" "$dst"
     spec="$work/$dst.toml"
+    label="$se$([ "$sk" = - ] || echo "($sk)")→$de$([ "$dk" = - ] || echo "($dk)")"
     {
       printf 'version = 1\n[source]\n'; endpoint "$se" "$src"
       printf '[destination]\n'; endpoint "$de" "$dst"
@@ -108,11 +109,10 @@ for c in "pg - pg -" "pg - yb hash" "pg - yb range" "yb range pg -" "yb range yb
       printf 'id = "id"\na = "a"\nb = "b"\nc = "c"\nd = "d"\n'
     } >"$spec"
     t0=$(date +%s.%N)
-    "$W" --quiet run "$spec" --no-verify
+    "$W" run "$spec" --no-verify >"$work/$dst.run.log" 2>&1 || { echo "run failed: $label"; cat "$work/$dst.run.log"; exit 1; }
     t1=$(date +%s.%N)
-    "$W" --quiet verify "$spec"
+    "$W" verify "$spec" >"$work/$dst.verify.log" 2>&1 || { echo "verify failed: $label"; cat "$work/$dst.verify.log"; exit 1; }
     t2=$(date +%s.%N)
-    label="$se$([ "$sk" = - ] || echo "($sk)")→$de$([ "$dk" = - ] || echo "($dk)")"
     printf '%s|%s|%s|%.2f|%.2f\n' "$label" "$r" "$ROWS" "$(echo "$t1 - $t0" | bc)" "$(echo "$t2 - $t1" | bc)"
   done
 done
