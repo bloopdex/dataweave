@@ -91,6 +91,7 @@ then fails the verification with the server's error; it never reports a partial 
 - Snapshot expiry (the 15-minute bound) under a real long verification.
 - Colocated databases, tablegroups, YugabyteDB Aeon (managed), YCQL.
 - Versions other than 2026.1.3.3; the 2025.1 floor is the advisory-lock release, not a tested version.
+- `yb_silence_advisory_locks_not_supported_error`: the connector switches it off at connect, but no server with it on was tested.
 
 ## Concurrent DDL
 

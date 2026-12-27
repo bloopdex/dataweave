@@ -4,14 +4,22 @@
 # measurement behind E122. Linux only: needs Docker, cargo, and the runner's PostgreSQL service (GitHub's
 # ubuntu-24.04 image has one). Every server is local and throwaway; the passwords are fixed bench-only values.
 #
+# It sets the PostgreSQL service's postgres password to a public value, so it runs only on a throwaway CI machine
+# (CI=true), unless WEFTCHECK_BENCH_THROWAWAY_HOST=1 says this machine is one.
+#
 # Usage: ci/bench/postgres-family.sh [ROWS] [REPEATS]
 set -euo pipefail
+if [ "${CI:-}" != true ] && [ "${WEFTCHECK_BENCH_THROWAWAY_HOST:-}" != 1 ]; then
+  echo "refusing: this changes the local PostgreSQL superuser password; run it in CI, or set WEFTCHECK_BENCH_THROWAWAY_HOST=1 on a throwaway machine" >&2
+  exit 64
+fi
 ROWS=${1:-200000}
 REPEATS=${2:-3}
 IMG=yugabytedb/yugabyte:2026.1.3.3-b3@sha256:5a7ac6780b76cc4953b5d1eabf9112c77d551a3eaf1af08742181c2e40919383
 PW=bench-only-pw
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
+trap 'docker rm -f ybbench >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 export BENCH_PW=$PW
 
 echo "## build"
@@ -116,4 +124,3 @@ for c in "pg - pg -" "pg - yb hash" "pg - yb range" "yb range pg -" "yb range yb
     printf '%s|%s|%s|%.2f|%.2f\n' "$label" "$r" "$ROWS" "$(echo "$t1 - $t0" | bc)" "$(echo "$t2 - $t1" | bc)"
   done
 done
-docker rm -f ybbench >/dev/null
