@@ -174,6 +174,14 @@ pub fn build(
     dst: &StoredConnection,
 ) -> Result<Spec, BuildError> {
     check_body(body).map_err(BuildError::Body)?;
+    // Only a body that is valid TOML on its own is composed: an unterminated string in it could swallow the
+    // connection sections appended after it, and the body's own endpoint keys would take their place.
+    if body.parse::<toml::Table>().is_err() {
+        return Err(match spec::parse(body, None) {
+            Err(e) => BuildError::Spec(e),
+            Ok(_) => BuildError::Body("the mapping is not valid TOML".into()),
+        });
+    }
     let text = compose(body, &src.fields, &dst.fields);
     let mut s = spec::parse(&text, Some(&data_dir.join("sqlite"))).map_err(BuildError::Spec)?;
     for (ep, c) in [(&mut s.source, src), (&mut s.destination, dst)] {
@@ -283,5 +291,129 @@ mod tests {
         let t: toml::Table = text.parse().unwrap();
         assert_eq!(t["source"]["schema"].as_str(), c.schema.as_deref());
         assert!(t["source"].get("password_env").is_none());
+    }
+
+    const TARGET: &str = "version = 1\n[[target]]\ntable = \"t\"\nfrom = \"t\"\n[target.columns]\nid = \"id\"\n";
+
+    fn stored(id: i64, fields: ConnectionFields) -> StoredConnection {
+        StoredConnection {
+            id,
+            fields,
+            secret: None,
+        }
+    }
+
+    /// docs/security/2.0-body-composition.md: a saved field holding `'''` closed a string the body left open, so the
+    /// saved keys after it joined a `[source]` table the body wrote, with its own `password_env`. The server then
+    /// sent that environment variable's value as the password to the saved host. PATH stands in for a secret.
+    #[test]
+    fn a_body_that_is_not_toml_on_its_own_cannot_add_endpoint_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let mut f = pg("src");
+        f.ledger_schema = Some("l'''#".into());
+        assert!(f.validate().is_ok());
+        let (src, dst) = (stored(1, f), stored(2, pg("dest")));
+        let body = format!("{TARGET}[source]\nengine = \"postgres\"\npassword_env = \"PATH\"\nledger_schema = '''");
+        match build(&vault, dir.path(), &body, &src, &dst) {
+            Err(BuildError::Spec(e)) => {
+                assert_eq!(e.diagnostics[0].code, "E001", "{e}");
+                // The refusal names the body's problem, never the variable's value.
+                let path = std::env::var("PATH").expect("PATH is set");
+                assert!(!format!("{e} {e:?}").contains(&path));
+            }
+            Err(BuildError::Body(m) | BuildError::Secret(m)) => panic!("{m}"),
+            Ok(_) => panic!("built: the body's password_env reached the source endpoint"),
+        }
+        // The same saved connection with a valid body still builds, with its field kept as data.
+        let Ok(s) = build(&vault, dir.path(), TARGET, &src, &dst) else {
+            panic!("a valid body builds")
+        };
+        assert_eq!(s.source.ledger_schema, "l'''#");
+        assert!(s.source.password_env.is_none());
+    }
+
+    /// A bounded search: every free-text field a connection accepts, on either side and with each TLS mode, holding
+    /// sequences of TOML delimiters, against bodies that end inside an unterminated string (in an invariant, or in an
+    /// endpoint table of their own). No body may build a spec whose endpoints differ from the saved connections.
+    #[test]
+    fn no_saved_field_lets_a_body_change_an_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let toks = ["'''", "''''", "#", "\n", "\"", "\\", "x", "["];
+        let mut vals = vec![String::new()];
+        for _ in 0..2 {
+            let next: Vec<String> = vals.iter().flat_map(|v| toks.map(|t| format!("{v}{t}"))).collect();
+            vals.extend(next);
+        }
+        let mut bodies = Vec::new();
+        for head in [
+            "[source]\nengine = \"sqlite\"\npath = \"state.db\"\n",
+            "[destination]\nengine = \"sqlite\"\npath = \"state.db\"\n",
+        ] {
+            bodies.push(format!(
+                "{head}[[invariant]]\nname = \"n\"\nexpect = \"1\"\ndestination = "
+            ));
+        }
+        for table in ["source", "destination"] {
+            for key in ["schema", "ledger_schema", "password_env", "ca_file"] {
+                for extra in [&[][..], &["engine"], &["engine", "password_env"]] {
+                    if extra.contains(&key) {
+                        continue;
+                    }
+                    let fixed: String = extra
+                        .iter()
+                        .map(|k| format!("{k} = \"{}\"\n", if *k == "engine" { "postgres" } else { "PATH" }))
+                        .collect();
+                    bodies.push(format!("[{table}]\n{fixed}{key} = "));
+                }
+            }
+        }
+        let key = |e: &spec::Endpoint| format!("{:?}{:?}{:?}{:?}", e.engine, e.location, e.password_env, e.ca_file);
+        let mut built = Vec::new();
+        for side in ["source", "destination"] {
+            for field in ["schema", "ledger_schema", "user", "db", "host"] {
+                for v in &vals {
+                    for tls in [None, Some("disable"), Some("verify-full")] {
+                        let mut f = pg("x");
+                        f.tls = tls.map(String::from);
+                        match field {
+                            "schema" => f.schema = Some(format!("s{v}")),
+                            "ledger_schema" => f.ledger_schema = Some(format!("l{v}")),
+                            "user" => f.url = Some(format!("postgres://u{v}@h/db")),
+                            "db" => f.url = Some(format!("postgres://u@h/d{v}")),
+                            _ => f.url = Some(format!("postgres://u@h{v}/db")),
+                        }
+                        if f.validate().is_err() {
+                            continue;
+                        }
+                        let (src, dst) = if side == "source" {
+                            (stored(1, f), stored(2, pg("d")))
+                        } else {
+                            (stored(1, pg("s")), stored(2, f))
+                        };
+                        let saved = build(&vault, dir.path(), TARGET, &src, &dst).ok();
+                        for b in &bodies {
+                            for open in ["'''", "\"\"\"", "'''\n", "\"\"\"\n"] {
+                                if let Ok(s) = build(&vault, dir.path(), &format!("{TARGET}{b}{open}"), &src, &dst)
+                                    && saved.as_ref().is_none_or(|p| {
+                                        key(&p.source) != key(&s.source) || key(&p.destination) != key(&s.destination)
+                                    })
+                                {
+                                    built
+                                        .push(format!("{side}.{field} = {v:?} (tls {tls:?}), body ends {b:?}{open:?}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            built.is_empty(),
+            "{} bodies changed an endpoint, e.g. {:?}",
+            built.len(),
+            &built[..built.len().min(3)]
+        );
     }
 }

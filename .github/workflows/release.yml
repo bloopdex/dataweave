@@ -98,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag
-          --title "Weftcheck ${{ needs.check.outputs.version }}" --notes-file dist/notes.md
+          --title "Weftcheck ${{ needs.check.outputs.version }}" --notes-file dist/notes.md --latest=false
           dist/weftcheck-* dist/SHA256SUMS
 
   image:
@@ -119,10 +119,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/weftcheck
+          # 2.0.x is a maintenance line: its releases never take the latest tag or the Latest release from 3.x.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
       - uses: docker/build-push-action@v6
         with:
           context: .
