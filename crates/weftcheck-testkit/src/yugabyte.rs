@@ -2,7 +2,8 @@
 //!
 //! YugabyteDB has no Windows build and takes about a minute to start, so the tests share one server that CI starts
 //! in a container in secure mode (`yugabyted start --secure`, TLS and password authentication only), on the host
-//! network so its certificate names 127.0.0.1. `WEFTCHECK_YB_CONTAINER` names that container. Setup statements run
+//! network so its certificate names 127.0.0.1. `WEFTCHECK_YB_CONTAINER` names that container. Tests in one process
+//! hold it one at a time (see `start`). Setup statements run
 //! as the `yugabyte` superuser through `ysqlsh` inside the container, which reads the generated password there: it
 //! never leaves the container. The tests connect as a password user over TLS. `WEFTCHECK_REQUIRE_YB=1` turns a
 //! missing server into a failure (CI sets it).
@@ -10,8 +11,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The user tests connect as (password authentication over TLS).
@@ -27,6 +28,7 @@ const ADMIN: &str = r#"PGPASSWORD="$(sed -n 's/^Password: //p' /home/yugabyte/va
 pub struct YbServer {
     container: String,
     dir: tempfile::TempDir,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl YbServer {
@@ -39,9 +41,14 @@ impl YbServer {
             eprintln!("SKIPPED: no YugabyteDB — set WEFTCHECK_YB_CONTAINER to run this test");
             return None;
         };
+        // YugabyteDB fails DDL that races with DDL in another database (CI: 40001, and "Keyspace … already exists" with
+        // an orphaned keyspace), and every test and every Weftcheck run it starts creates databases or a ledger. Tests
+        // in one process therefore hold the server one at a time.
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
         let server = YbServer {
             container,
             dir: tempfile::tempdir().expect("tempdir"),
+            _turn: ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()),
         };
         static READY: OnceLock<()> = OnceLock::new();
         READY.get_or_init(|| {
@@ -78,10 +85,6 @@ impl YbServer {
     }
 
     fn try_sql(&self, db: &str, sql: &str) -> Result<String, String> {
-        // Concurrent DDL from parallel tests fails on YugabyteDB (CI: "Keyspace … already exists" for distinct
-        // names), so setup statements run one at a time.
-        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = Command::new("docker")
             .args(["exec", "-i", &self.container, "sh", "-c", ADMIN, "sh", db])
             .stdin(Stdio::piped())
@@ -134,19 +137,7 @@ impl YbServer {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         );
-        // When it races with DDL elsewhere (a Weftcheck run creating its ledger), YugabyteDB retries CREATE DATABASE
-        // internally and the retry can report the database its first attempt made as "already exists" (CI). The
-        // name is unique to this process, so an existing database of that name is the one just created.
-        if let Err(e) = self.try_sql("yugabyte", &format!("CREATE DATABASE {name}")) {
-            let made = self.scalar(
-                "yugabyte",
-                &format!("SELECT count(*) FROM pg_database WHERE datname = '{name}'"),
-            );
-            assert!(
-                e.contains("already exists") && made == "1",
-                "CREATE DATABASE {name}: {e}"
-            );
-        }
+        self.exec("yugabyte", &format!("CREATE DATABASE {name}"));
         self.exec(
             &name,
             &format!("GRANT ALL ON DATABASE {name} TO {TEST_USER}; GRANT ALL ON SCHEMA public TO {TEST_USER}"),

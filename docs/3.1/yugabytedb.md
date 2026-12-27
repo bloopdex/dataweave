@@ -95,13 +95,16 @@ then fails the verification with the server's error; it never reports a partial 
 
 YugabyteDB aborts DDL that races with DDL elsewhere on the cluster, even in another database, with SQLSTATE 40001,
 and retries only single statements itself ("query layer retries aren't supported for multi-statement queries issued
-via the simple query protocol"). CI met it twice: a Weftcheck run creating its ledger while another test created a
-database, and `CREATE DATABASE` reporting its own database as "already exists" after an internal retry.
+via the simple query protocol"). CI met it in two forms: a Weftcheck run creating its ledger while another test created a
+database (40001), and `CREATE DATABASE` failing with "Keyspace … already exists" for a new, unique name, after
+which the keyspace existed but `pg_database` did not list the database.
 
 - Weftcheck creates its ledger on YugabyteDB one statement at a time, each idempotent (`IF NOT EXISTS`), retrying a
   statement up to 20 times (about 21 s in all) on SQLSTATE 40001. Other engines keep the single multi-statement
   batch.
 - Batches and verification issue no DDL. A batch that fails with 40001 fails the run as on any engine; the run
   resumes from the ledger.
-- The test kit runs its own setup statements one at a time and accepts "already exists" only for a database name
-  unique to the test process that `pg_database` then lists.
+- The tests use the shared server one test at a time, so none of their DDL races. Weftcheck runs started
+  concurrently against one YugabyteDB cluster are therefore not covered by CI beyond the ledger retry above.
+- Running other DDL on the cluster while Weftcheck creates its ledger can still fail the run after the retries; the
+  run can be started again.

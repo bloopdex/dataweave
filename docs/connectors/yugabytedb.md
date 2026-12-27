@@ -64,6 +64,9 @@ No superuser or `yb_db_admin` role is needed.
 - Evidence is from one node. Multi-node clusters, tablet splits and leader moves during a run were not tested.
 - One snapshot per verification: a verification that takes longer than the history retention fails (see above).
 - Colocated tables and tablegroups were not tested.
+- DDL elsewhere on the cluster, even in another database, can abort the creation of Weftcheck's ledger (SQLSTATE
+  40001). Weftcheck retries each ledger statement up to 20 times; if the race persists, the run fails before copying
+  anything and can be started again.
 
 ## Tests
 
