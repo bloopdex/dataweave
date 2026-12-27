@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-cli"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "clap",
  "rusqlite",
@@ -3412,7 +3412,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-connectors"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "mysql",
  "postgres",
@@ -3432,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "bigdecimal",
  "blake3",
@@ -3445,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-mongodb"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "bigdecimal",
  "bson",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-mssql"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "futures-util",
  "rustls",
@@ -3475,7 +3475,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-mysql"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "blake3",
  "mysql",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-postgres"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "postgres",
  "rcgen",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-redis"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "bigdecimal",
@@ -3516,7 +3516,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-server"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3545,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-sqlite"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "weftcheck-testkit"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "bson",
  "mongodb",
