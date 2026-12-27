@@ -110,14 +110,14 @@ New row:
 The sections above describe 1.0. If the owner applies this proposal, these facts replace the status they give. The
 Source of Truth has still not been modified.
 
-- **§8 row, "Current phase":** v2.0.0 released on GitHub (2026-12-26). 3.0.0 release-ready on `main` (release
-  candidate built, nothing published, no `v3.0.0` tag yet). 3.1 in progress on the branch `next/3.1`.
+- **§8 row, "Current phase":** v2.0.0 released on GitHub (2026-12-26). v3.0.0 released on GitHub (2026-12-27, tag
+  on `5a9ac8b`). 3.1.0 merged into `main` for release as v3.1.0.
 - **§8 row, "Repo":** https://github.com/bloopdex/dataweave (public); local `A:\BloopLab\DataWeave`.
-- **§8 row, "Code":** eleven engines (PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB on `next/3.1`,
+- **§8 row, "Code":** eleven engines (PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB (from 3.1),
   TiDB, SQL Server, MongoDB, Redis, Valkey), 85 tested source → destination paths; `weftcheck-server` and the
   dashboard.
 - **§8 row, "Tests":** Linux CI requires every engine's real server; Windows CI requires PostgreSQL, SQLite,
   CockroachDB and MongoDB. Skips are reported, never counted as passes.
-- **§21 item 8:** hosting is decided (GitHub, public). Remaining owner decisions: tagging 3.0.0, and merging
-  `next/3.1` after it.
-- **§23:** one row per release (2.0.0 released; 3.0.0 when tagged; 3.1.0 when released), written when each happens.
+- **§21 item 8:** hosting is decided (GitHub, public). Remaining owner decision: applying this proposal.
+
+- **§23:** one row per release (2.0.0 and 3.0.0 released; 3.1.0 when released), written when each happens.

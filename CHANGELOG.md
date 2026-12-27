@@ -6,7 +6,7 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
-## 3.1.0
+## 3.1.0 — 2026-12-27
 
 Weftcheck 3.1 makes the PostgreSQL connector identify every server before using it (ADR-015), and adds YugabyteDB
 as an eleventh engine (ADR-013) on 17 more tested paths, 85 in all. YugabyteDB is tested on one node in Linux CI;
@@ -63,7 +63,7 @@ docs/3.1/yugabytedb.md gives the evidence requirement by requirement, and docs/3
 - `ci/bench/postgres-family.sh` refuses to run unless `CI=true` or `WEFTCHECK_BENCH_THROWAWAY_HOST=1` is set, because
   it sets the local `postgres` password to a public value. It also removes its container and work directory on exit.
 
-## 3.0.0
+## 3.0.0 — 2026-12-27
 
 Weftcheck 3.0 grows from four engines to ten: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey join
 PostgreSQL, MySQL, MariaDB and SQLite, on 68 tested source → destination paths (docs/compatibility.md). Engines
