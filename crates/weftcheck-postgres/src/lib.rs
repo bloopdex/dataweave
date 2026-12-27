@@ -52,6 +52,13 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
     if read_only {
         setup.push_str("; SET default_transaction_read_only = on");
     }
+    if ep.engine == weftcheck_core::model::Engine::Yugabyte {
+        // A server without advisory locks can be told to accept the calls silently; the run lock must not be.
+        setup.push_str(
+            "; SELECT set_config(name, 'off', false) FROM pg_settings \
+             WHERE name = 'yb_silence_advisory_locks_not_supported_error'",
+        );
+    }
     client.batch_execute(&setup).map_err(|e| pg_error(e, &ep.describe()))?;
     Ok(client)
 }

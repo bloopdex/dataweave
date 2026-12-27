@@ -43,7 +43,12 @@ impl PgDestination {
                 &[],
             )
         {
-            let Some(db) = e.as_db_error() else {
+            // Only the server's refusal is diagnosed as one; anything else (a lost connection, a retryable conflict)
+            // keeps its usual kind. Lab run 52035146797: "advisory locks are disabled".
+            let Some(db) = e
+                .as_db_error()
+                .filter(|d| d.message().contains("advisory locks are disabled"))
+            else {
                 return Err(pg_error(e, &format!("destination {}", ep.describe())));
             };
             return Err(Error::precondition(format!(

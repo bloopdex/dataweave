@@ -10,6 +10,9 @@ Engine-wide figures for 1.0 and 2.0 are in [performance.md](../performance.md).
 ci/bench/postgres-family.sh 200000 3   # ROWS REPEATS; Linux, Docker, cargo, a PostgreSQL service
 ```
 
+It sets the PostgreSQL service's `postgres` password to a public value, so it refuses to run unless `CI=true` or
+`WEFTCHECK_BENCH_THROWAWAY_HOST=1`.
+
 The script builds `weftcheck` in release mode, starts a secure one-node YugabyteDB in Docker, uses the machine's
 PostgreSQL service, creates the data in the database (not through Weftcheck), and times `weftcheck run --no-verify`
 and then `weftcheck verify` for each case into a fresh destination database. Recorded here: lab run 52032121047.

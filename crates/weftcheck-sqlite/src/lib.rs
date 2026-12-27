@@ -302,6 +302,10 @@ impl Destination for SqliteDestination {
     }
 
     fn lock(&mut self) -> Result<()> {
+        // The file lock is not the connection's: a reconnect keeps it, and a second handle would conflict with it.
+        if self.lock.is_some() {
+            return Ok(());
+        }
         let mut p = self.path.clone().into_os_string();
         p.push(".weftcheck-lock");
         let f = File::options()
@@ -658,6 +662,27 @@ impl Destination for SqliteDestination {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_holder_keeps_its_lock_across_a_reconnect_and_others_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.db");
+        rusqlite::Connection::open(&path).unwrap();
+        let ep = weftcheck_core::spec::parse_endpoint(
+            &format!("[endpoint]\nengine = \"sqlite\"\npath = '{}'\n", path.display()),
+            None,
+        )
+        .unwrap();
+        let mut a = SqliteDestination::open(&ep).unwrap();
+        a.lock().unwrap();
+        a.reconnect().unwrap();
+        a.lock()
+            .expect("a reconnect keeps the file lock, so taking it again succeeds");
+        let mut b = SqliteDestination::open(&ep).unwrap();
+        assert_eq!(b.lock().unwrap_err().kind, weftcheck_core::ErrorKind::Precondition);
+        drop(a);
+        b.lock().expect("released when the holder is dropped");
+    }
 
     #[test]
     fn strict_types_map_one_to_one() {

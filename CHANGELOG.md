@@ -34,6 +34,22 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   - **Upgrading:** a spec or saved connection that named the wrong engine stops working, with the right engine in
     the hint. Nothing else changes.
 
+### Fixed
+
+- **A run that lost its lock while reconnecting now stops.** After a dropped connection the destination reconnects,
+  and a new session does not hold the old one's run lock. Before, the run went on writing without it, so a second
+  process could write to the same tables at the same time. Now the run takes the lock again and stops with the
+  "another Weftcheck process" error if it cannot. The bug dates from 1.0 and affects every engine whose lock belongs
+  to the session (PostgreSQL, MySQL, MariaDB, SQL Server).
+- **SQLite keeps its run lock across a reconnect.** The lock is a file lock, not part of the connection, so taking it
+  again (as the fix above now does) succeeds for the run that already holds it.
+- **YugabyteDB lock checks are stricter.** At connect, a destination switches off
+  `yb_silence_advisory_locks_not_supported_error`, so a server without advisory locks errors instead of returning
+  success. The lock probe treats only the "advisory locks are disabled" error as that refusal; every other error is
+  reported as itself.
+- `ci/bench/postgres-family.sh` refuses to run unless `CI=true` or `WEFTCHECK_BENCH_THROWAWAY_HOST=1` is set, because
+  it sets the local `postgres` password to a public value. It also removes its container and work directory on exit.
+
 ## 3.0.0
 
 Weftcheck 3.0 grows from four engines to ten: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey join
