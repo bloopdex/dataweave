@@ -316,10 +316,21 @@ mod tests {
         let (src, dst) = (stored(1, f), stored(2, pg("dest")));
         let body = format!("{TARGET}[source]\nengine = \"postgres\"\npassword_env = \"PATH\"\nledger_schema = '''");
         match build(&vault, dir.path(), &body, &src, &dst) {
-            Err(BuildError::Spec(e)) => assert_eq!(e.diagnostics[0].code, "E001", "{e}"),
+            Err(BuildError::Spec(e)) => {
+                assert_eq!(e.diagnostics[0].code, "E001", "{e}");
+                // The refusal names the body's problem, never the variable's value.
+                let path = std::env::var("PATH").expect("PATH is set");
+                assert!(!format!("{e} {e:?}").contains(&path));
+            }
             Err(BuildError::Body(m) | BuildError::Secret(m)) => panic!("{m}"),
             Ok(s) => panic!("built with source password_env {:?}", s.source.password_env),
         }
+        // The same saved connection with a valid body still builds, with its field kept as data.
+        let Ok(s) = build(&vault, dir.path(), TARGET, &src, &dst) else {
+            panic!("a valid body builds")
+        };
+        assert_eq!(s.source.ledger_schema, "l'''#");
+        assert!(s.source.password_env.is_none());
     }
 
     /// A bounded search: every free-text field a connection accepts, on either side and with each TLS mode, holding

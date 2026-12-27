@@ -8,7 +8,7 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ## Unreleased
 
-## 2.0.1
+## 2.0.1 — 2026-12-27
 
 ### Security
 
