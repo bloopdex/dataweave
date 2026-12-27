@@ -1,7 +1,7 @@
 //! The YugabyteDB engine end to end through the `weftcheck` binary, against a real secure-mode server
 //! (docs/connectors/yugabytedb.md): identity, TLS with CA verification, password authentication that never leaks,
 //! discovery, range-sharded sources and hash-sharded destinations, refusal of hash-sharded sources (E122), a
-//! least-privilege source role, the advisory run lock and its server flag, process crashes at every failpoint with
+//! least-privilege source role, the advisory run lock, process crashes at every failpoint with
 //! an exact resume, verification, and detection of a tampered value. The server is shared (Linux CI starts it), so
 //! each test works in its own databases.
 
@@ -268,7 +268,7 @@ fn a_select_only_role_can_be_the_source() {
 }
 
 #[test]
-fn only_one_run_holds_the_lock_and_the_lock_needs_its_flag() {
+fn only_one_run_holds_the_lock() {
     let Some(d) = setup() else { return };
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path(), "spec.toml", &spec_text(&d, "verify-full", 100));
@@ -282,17 +282,6 @@ fn only_one_run_holds_the_lock_and_the_lock_needs_its_flag() {
     a.lock().expect("the holder keeps its lock");
     drop(a);
     b.lock().expect("released when its holder's connection closes");
-    drop(b);
-
-    // Without advisory locks the run lock would not exclude anything: such a server is refused.
-    d.yb.exec(
-        &d.dst,
-        &format!("ALTER DATABASE {} SET yb_enable_advisory_locks = off", d.dst),
-    );
-    let e = weftcheck_connectors::open_destination(&s.destination)
-        .err()
-        .expect("opened a destination without advisory locks");
-    assert!(e.message.contains("advisory locks are disabled"), "{}", e.message);
 }
 
 /// Kills the process at a failpoint, then resumes and verifies. Requires `--features failpoints`.

@@ -134,7 +134,19 @@ impl YbServer {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         );
-        self.exec("yugabyte", &format!("CREATE DATABASE {name}"));
+        // When it races with DDL elsewhere (a Weftcheck run creating its ledger), YugabyteDB retries CREATE DATABASE
+        // internally and the retry can report the database its first attempt made as "already exists" (CI). The
+        // name is unique to this process, so an existing database of that name is the one just created.
+        if let Err(e) = self.try_sql("yugabyte", &format!("CREATE DATABASE {name}")) {
+            let made = self.scalar(
+                "yugabyte",
+                &format!("SELECT count(*) FROM pg_database WHERE datname = '{name}'"),
+            );
+            assert!(
+                e.contains("already exists") && made == "1",
+                "CREATE DATABASE {name}: {e}"
+            );
+        }
         self.exec(
             &name,
             &format!("GRANT ALL ON DATABASE {name} TO {TEST_USER}; GRANT ALL ON SCHEMA public TO {TEST_USER}"),
