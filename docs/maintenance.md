@@ -1,6 +1,6 @@
 # Maintenance
 
-Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where it still applies.
+Handover for Weftcheck 3.1.0. The 3.0, 2.0 and 1.0 handover text below is kept where it still applies.
 
 ## Status
 
@@ -9,6 +9,8 @@ Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where 
   Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`. A manual run of that
   workflow, given a version, builds a release candidate and publishes nothing.
 - The crates are not published to crates.io (`publish = false`). The container image is `ghcr.io/bloopdex/weftcheck`.
+- 3.1 evidence: server identity in [adr/015-postgresql-family-server-identity.md](adr/015-postgresql-family-server-identity.md),
+  YugabyteDB in [3.1/yugabytedb.md](3.1/yugabytedb.md) and [3.1/benchmarks.md](3.1/benchmarks.md).
 - The 3.0 engine research is in [3.0/database-research.md](3.0/database-research.md) and
   [3.0/ecosystem-research.md](3.0/ecosystem-research.md). The 2.0 feature status and security review are in
   [2.0/status.md](2.0/status.md) and [2.0/security-review.md](2.0/security-review.md).
