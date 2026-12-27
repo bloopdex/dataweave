@@ -323,7 +323,7 @@ mod tests {
                 assert!(!format!("{e} {e:?}").contains(&path));
             }
             Err(BuildError::Body(m) | BuildError::Secret(m)) => panic!("{m}"),
-            Ok(s) => panic!("built with source password_env {:?}", s.source.password_env),
+            Ok(_) => panic!("built: the body's password_env reached the source endpoint"),
         }
         // The same saved connection with a valid body still builds, with its field kept as data.
         let Ok(s) = build(&vault, dir.path(), TARGET, &src, &dst) else {
