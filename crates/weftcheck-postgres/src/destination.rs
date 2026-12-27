@@ -218,7 +218,30 @@ CREATE TABLE IF NOT EXISTS {s}.verifications (id bigint GENERATED ALWAYS AS IDEN
 run_id text NOT NULL REFERENCES {s}.runs, at timestamptz NOT NULL DEFAULT clock_timestamp(), outcome text NOT NULL, report jsonb NOT NULL);
 INSERT INTO {s}.ledger_meta (format) SELECT {LEDGER_FORMAT} WHERE NOT EXISTS (SELECT 1 FROM {s}.ledger_meta)"
         );
-        self.batch(&ddl)?;
+        if self.ep.engine == weftcheck_core::model::Engine::Yugabyte {
+            // YugabyteDB aborts DDL that races with DDL in any other database (SQLSTATE 40001, seen in CI) and
+            // retries only single statements itself. Every statement here is idempotent, so each is sent alone and
+            // retried a bounded number of times.
+            for stmt in ddl.split(";\n") {
+                guard(stmt)?;
+                let mut attempt = 0;
+                loop {
+                    match self.client.batch_execute(stmt) {
+                        Ok(()) => break,
+                        Err(e)
+                            if attempt < 20
+                                && e.code() == Some(&postgres::error::SqlState::T_R_SERIALIZATION_FAILURE) =>
+                        {
+                            attempt += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+                        }
+                        Err(e) => return Err(pg_error(e, &self.ctx())),
+                    }
+                }
+            }
+        } else {
+            self.batch(&ddl)?;
+        }
         let formats: Vec<i32> = self
             .query(&format!("SELECT format::int4 FROM {s}.ledger_meta"), &[])?
             .iter()
