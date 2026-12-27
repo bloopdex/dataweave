@@ -5,6 +5,7 @@
 
 mod catalog;
 mod destination;
+mod identity;
 mod source;
 mod tls;
 
@@ -44,9 +45,19 @@ fn connect(ep: &Endpoint, read_only: bool) -> Result<Client> {
         }
     }
     .map_err(|e| pg_error(e, &ep.describe()))?;
+    // Identified before anything else is sent: every engine-specific branch after this relies on it.
+    let signals = identity::read(&mut client).map_err(|e| pg_error(e, &ep.describe()))?;
+    identity::check(ep.engine, &identity::identify(&signals), &ep.describe())?;
     let mut setup = SESSION.to_string();
     if read_only {
         setup.push_str("; SET default_transaction_read_only = on");
+    }
+    if ep.engine == weftcheck_core::model::Engine::Yugabyte {
+        // A server without advisory locks can be told to accept the calls silently; the run lock must not be.
+        setup.push_str(
+            "; SELECT set_config(name, 'off', false) FROM pg_settings \
+             WHERE name = 'yb_silence_advisory_locks_not_supported_error'",
+        );
     }
     client.batch_execute(&setup).map_err(|e| pg_error(e, &ep.describe()))?;
     Ok(client)
@@ -82,6 +93,17 @@ fn pg_error(e: postgres::Error, context: &str) -> Error {
         cause = c.source();
     }
     Error::connection(format!("{context}: {msg}"))
+}
+
+/// The statement that starts a snapshot read. YugabyteDB: a serializable, read-only, deferrable transaction waits out
+/// the clock-skew window once (about 500 ms) and then never needs a read restart (SQLSTATE 40001) partway; it is the
+/// mode YugabyteDB documents for long reads, and in the lab it did not disturb a concurrent writer (docs/3.1/yugabytedb.md).
+pub(crate) fn snapshot_sql(engine: weftcheck_core::model::Engine) -> &'static str {
+    if engine == weftcheck_core::model::Engine::Yugabyte {
+        "START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY, DEFERRABLE"
+    } else {
+        "START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+    }
 }
 
 pub(crate) fn ident(s: &str) -> String {

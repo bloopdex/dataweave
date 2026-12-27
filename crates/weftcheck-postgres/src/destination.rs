@@ -33,8 +33,33 @@ fn parse_key(s: &str) -> Result<Vec<String>> {
 
 impl PgDestination {
     pub fn connect(ep: &Endpoint) -> Result<Self> {
+        let mut client = connect(ep, false)?;
+        // YugabyteDB: the run lock is an advisory lock, which the server refuses when its flag is off. The setting
+        // yb_enable_advisory_locks does not follow the server flag (lab run 52034595229), so a lock is tried instead:
+        // a transaction-level one, released when this statement ends.
+        if ep.engine == weftcheck_core::model::Engine::Yugabyte
+            && let Err(e) = client.query_one(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended('weftcheck:probe', 0))",
+                &[],
+            )
+        {
+            // Only the server's refusal is diagnosed as one; anything else (a lost connection, a retryable conflict)
+            // keeps its usual kind. Lab run 52035146797: "advisory locks are disabled".
+            let Some(db) = e
+                .as_db_error()
+                .filter(|d| d.message().contains("advisory locks are disabled"))
+            else {
+                return Err(pg_error(e, &format!("destination {}", ep.describe())));
+            };
+            return Err(Error::precondition(format!(
+                "destination {}: this YugabyteDB server refuses advisory locks ({})",
+                ep.describe(),
+                db.message()
+            ))
+            .with_hint("the run lock needs them: start the server with ysql_yb_enable_advisory_locks=true"));
+        }
         Ok(PgDestination {
-            client: connect(ep, false)?,
+            client,
             ep: ep.clone(),
             casts: Casts::new(),
             lock_client: None,
@@ -203,7 +228,30 @@ CREATE TABLE IF NOT EXISTS {s}.verifications (id bigint GENERATED ALWAYS AS IDEN
 run_id text NOT NULL REFERENCES {s}.runs, at timestamptz NOT NULL DEFAULT clock_timestamp(), outcome text NOT NULL, report jsonb NOT NULL);
 INSERT INTO {s}.ledger_meta (format) SELECT {LEDGER_FORMAT} WHERE NOT EXISTS (SELECT 1 FROM {s}.ledger_meta)"
         );
-        self.batch(&ddl)?;
+        if self.ep.engine == weftcheck_core::model::Engine::Yugabyte {
+            // YugabyteDB aborts DDL that races with DDL in any other database (SQLSTATE 40001, seen in CI) and
+            // retries only single statements itself. Every statement here is idempotent, so each is sent alone and
+            // retried a bounded number of times.
+            for stmt in ddl.split(";\n") {
+                guard(stmt)?;
+                let mut attempt = 0;
+                loop {
+                    match self.client.batch_execute(stmt) {
+                        Ok(()) => break,
+                        Err(e)
+                            if attempt < 20
+                                && e.code() == Some(&postgres::error::SqlState::T_R_SERIALIZATION_FAILURE) =>
+                        {
+                            attempt += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+                        }
+                        Err(e) => return Err(pg_error(e, &self.ctx())),
+                    }
+                }
+            }
+        } else {
+            self.batch(&ddl)?;
+        }
         let formats: Vec<i32> = self
             .query(&format!("SELECT format::int4 FROM {s}.ledger_meta"), &[])?
             .iter()
@@ -427,7 +475,7 @@ INSERT INTO {s}.ledger_meta (format) SELECT {LEDGER_FORMAT} WHERE NOT EXISTS (SE
     }
 
     fn begin_snapshot(&mut self) -> Result<()> {
-        self.batch("START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        self.batch(crate::snapshot_sql(self.ep.engine))
     }
 
     fn end_snapshot(&mut self) -> Result<()> {

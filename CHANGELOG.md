@@ -6,7 +6,64 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
-## 3.0.0
+## 3.1.0 — 2026-12-27
+
+Weftcheck 3.1 makes the PostgreSQL connector identify every server before using it (ADR-015), and adds YugabyteDB
+as an eleventh engine (ADR-013) on 17 more tested paths, 85 in all. YugabyteDB is tested on one node in Linux CI;
+docs/3.1/yugabytedb.md gives the evidence requirement by requirement, and docs/3.1/benchmarks.md the measurements.
+
+**Upgrading from 3.0.**
+- Specs, ledgers and the JSON formats are unchanged (spec `version = 1`, ledger format 1, `weftcheck.*/v1`).
+- A spec or saved connection whose `engine` does not match its server now fails at connect, with the right engine
+  in the hint. YugabyteDB used as `engine = "postgres"` must become `engine = "yugabytedb"`, and its source tables
+  need range-sharded primary keys (E122).
+- A run whose destination reconnects now takes its run lock again, and stops if another process took it meanwhile
+  (see Fixed).
+
+### Added
+
+- **YugabyteDB (YSQL) as an engine**, `engine = "yugabytedb"`, source and destination, through the PostgreSQL
+  connector (ADR-013, docs/connectors/yugabytedb.md). 17 new paths: to and from every engine except Redis and
+  Valkey, itself included (MongoDB with limitations); 85 in all. Tested in Linux CI against 2026.1.3.3, one node, in
+  secure mode.
+  - The connector checks that the server is YugabyteDB 2025.1 or later, and that advisory locks (the run lock) are
+    enabled.
+  - Source snapshots are read-only and deferrable, so long reads do not hit read restarts.
+  - **E122:** a YugabyteDB source table must have a range-sharded primary key (`PRIMARY KEY (id ASC)`) and be read
+    by it. On a hash-sharded key every key-range read is a full scan, which makes a migration quadratic
+    (docs/3.1/benchmarks.md). Hash-sharded destinations are accepted.
+- `ci/bench/postgres-family.sh`: copy and verification times between PostgreSQL and YugabyteDB.
+
+### Changed
+
+- **The PostgreSQL connector identifies every server before using it** (ADR-015). A connection is refused, with
+  the engine to use, unless the server is the configured engine: `engine = "postgres"` on CockroachDB, or
+  `engine = "cockroachdb"` on PostgreSQL, now fails at connect. CockroachDB's advisory locks do not exclude, so
+  before this, two runs against a CockroachDB destination configured as `postgres` could both take the run lock.
+  YugabyteDB under `engine = "postgres"` is refused with `engine = "yugabytedb"` in the hint. Aurora PostgreSQL
+  and forks whose banner names them (Redshift, Greenplum, Materialize, RisingWave, QuestDB, CrateDB) are named and
+  refused. A server whose identity signals contradict each other is refused as
+  ambiguous.
+  - **Upgrading:** a spec or saved connection that named the wrong engine stops working, with the right engine in
+    the hint. Nothing else changes.
+
+### Fixed
+
+- **A run that lost its lock while reconnecting now stops.** After a dropped connection the destination reconnects,
+  and a new session does not hold the old one's run lock. Before, the run went on writing without it, so a second
+  process could write to the same tables at the same time. Now the run takes the lock again and stops with the
+  "another Weftcheck process" error if it cannot. The bug dates from 1.0 and affects every engine whose lock belongs
+  to the session (PostgreSQL, MySQL, MariaDB, SQL Server).
+- **SQLite keeps its run lock across a reconnect.** The lock is a file lock, not part of the connection, so taking it
+  again (as the fix above now does) succeeds for the run that already holds it.
+- **YugabyteDB lock checks are stricter.** At connect, a destination switches off
+  `yb_silence_advisory_locks_not_supported_error`, so a server without advisory locks errors instead of returning
+  success. The lock probe treats only the "advisory locks are disabled" error as that refusal; every other error is
+  reported as itself.
+- `ci/bench/postgres-family.sh` refuses to run unless `CI=true` or `WEFTCHECK_BENCH_THROWAWAY_HOST=1` is set, because
+  it sets the local `postgres` password to a public value. It also removes its container and work directory on exit.
+
+## 3.0.0 — 2026-12-27
 
 Weftcheck 3.0 grows from four engines to ten: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey join
 PostgreSQL, MySQL, MariaDB and SQLite, on 68 tested source → destination paths (docs/compatibility.md). Engines

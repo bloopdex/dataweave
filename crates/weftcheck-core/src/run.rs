@@ -79,8 +79,10 @@ pub fn run(
                     std::thread::sleep(wait);
                     // Crash-only recovery: reconnect and re-read the resume point from the ledger.
                     let _ = src.reconnect();
+                    // A new session does not hold the old one's lock. If it cannot take it again, another process
+                    // may be writing: stop rather than copy unlocked. (A failed reconnect fails the next attempt.)
                     if dst.reconnect().is_ok() {
-                        let _ = dst.lock();
+                        dst.lock()?;
                     }
                 }
                 other => break other?,

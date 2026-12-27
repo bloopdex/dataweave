@@ -1,6 +1,6 @@
 # Maintenance
 
-Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where it still applies.
+Handover for Weftcheck 3.1.0. The 3.0, 2.0 and 1.0 handover text below is kept where it still applies.
 
 ## Status
 
@@ -9,14 +9,16 @@ Handover for Weftcheck 3.0.0. The 2.0 and 1.0 handover text below is kept where 
   Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`. A manual run of that
   workflow, given a version, builds a release candidate and publishes nothing.
 - The crates are not published to crates.io (`publish = false`). The container image is `ghcr.io/bloopdex/weftcheck`.
+- 3.1 evidence: server identity in [adr/015-postgresql-family-server-identity.md](adr/015-postgresql-family-server-identity.md),
+  YugabyteDB in [3.1/yugabytedb.md](3.1/yugabytedb.md) and [3.1/benchmarks.md](3.1/benchmarks.md).
 - The 3.0 engine research is in [3.0/database-research.md](3.0/database-research.md) and
   [3.0/ecosystem-research.md](3.0/ecosystem-research.md). The 2.0 feature status and security review are in
   [2.0/status.md](2.0/status.md) and [2.0/security-review.md](2.0/security-review.md).
 
 ## Supported
 
-- PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey: the 68 paths in
-  [compatibility.md](compatibility.md).
+- PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB, SQL Server, MongoDB, Redis and Valkey: the 85
+  paths in [compatibility.md](compatibility.md).
 - The CLI commands. Capabilities are in CHANGELOG.md; the contract is in cli.md and spec-language.md.
 - `weftcheck-server` and the dashboard ([server.md](server.md), [api.md](api.md)).
 - Tested on Linux CI with every engine required, and on Windows CI with PostgreSQL, SQLite, CockroachDB and
@@ -28,9 +30,8 @@ All limitations are in [limitations.md](limitations.md). These need a decision o
 
 | Issue | Impact | Next step |
 |---|---|---|
-| The PostgreSQL connector does not check which server answered | `engine = "postgres"` on CockroachDB or YugabyteDB gets PostgreSQL's lock and snapshot behaviour | check `version()` at connect, as the MySQL connector does; required for YugabyteDB (ADR-013) |
-| YugabyteDB is evaluated, not registered | it is refused (E010) | the ADR-013 requirements, then [3.0/ecosystem-research.md](3.0/ecosystem-research.md) §7 |
-| Engines without a Windows build | TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
+| YugabyteDB evidence is from one node | multi-node behaviour (leader moves, tablet splits, clock skew across nodes) is untested | a multi-node CI cluster ([3.1/yugabytedb.md](3.1/yugabytedb.md)) |
+| Engines without a Windows build | YugabyteDB, TiDB, SQL Server, Redis and Valkey paths are tested on Linux only | none planned; Linux CI is the evidence |
 | argon2 0.6 and chacha20poly1305 0.11 (PRs #12, #14) | the dependency updates stay open | known-answer vectors proving existing hashes and sealed secrets still open, then merge |
 | `timestamp(p)`/`time(p)` precision not modelled | rounding is caught by verification, not refused before writing | model the precision in `CanonicalType` and add a runtime check |
 | A schema change refusing a resume is named, not diffed | the user must find the change | store `Plan::describe()` in the ledger (ledger format 2) and diff it |

@@ -318,18 +318,24 @@ fn source_changes_after_the_copy_are_drift_not_defects() {
     assert_eq!(target(&rep, "orders")["status"], "passed");
 }
 
-/// Delegates to the real destination, but crashes the PostgreSQL server just before the n-th batch write.
+/// Delegates to the real destination, but at the n-th batch write either crashes the PostgreSQL server or, with
+/// `thief`, fails that write as a lost connection and lets that other destination take the run lock while the run
+/// reconnects.
 struct CrashBefore<'a> {
     inner: PgDestination,
     pg: &'a PgCluster,
     writes: usize,
     crash_at: usize,
+    thief: Option<PgDestination>,
 }
 
 impl Destination for CrashBefore<'_> {
     fn write_batch(&mut self, t: &TargetPlan, rows: &[Vec<Value>], rejects: &[Reject], b: &BatchRecord) -> Result<()> {
         self.writes += 1;
         if self.writes == self.crash_at {
+            if self.thief.is_some() {
+                return Err(weftcheck_core::Error::connection("simulated lost connection"));
+            }
             self.pg.crash();
         }
         self.inner.write_batch(t, rows, rejects, b)
@@ -383,7 +389,12 @@ impl Destination for CrashBefore<'_> {
         self.inner.query_scalar(sql)
     }
     fn reconnect(&mut self) -> Result<()> {
-        self.inner.reconnect()
+        self.inner.reconnect()?;
+        if let Some(thief) = self.thief.as_mut() {
+            // The old session is gone, so its lock is free: another process takes it before this run can.
+            thief.lock()?;
+        }
+        Ok(())
     }
 }
 
@@ -397,6 +408,7 @@ fn a_server_crash_mid_run_resumes_without_duplicates_or_gaps() {
         pg: &env.pg,
         writes: 0,
         crash_at: 8,
+        thief: None,
     };
     let e = run::run(&env.spec, &plan, &mut src, &mut crashing, &mut NullSink).unwrap_err();
     assert!(
@@ -424,6 +436,25 @@ fn a_server_crash_mid_run_resumes_without_duplicates_or_gaps() {
 }
 
 #[test]
+fn a_run_that_loses_its_lock_while_reconnecting_stops() {
+    let Some(env) = setup(400) else { return };
+    let (mut src, dst, s, d) = connect(&env);
+    let plan = compile(&env, &s, &d);
+    let mut faulty = CrashBefore {
+        inner: dst,
+        pg: &env.pg,
+        writes: 0,
+        crash_at: 3,
+        thief: Some(PgDestination::connect(&env.spec.destination).unwrap()),
+    };
+    let e = run::run(&env.spec, &plan, &mut src, &mut faulty, &mut NullSink)
+        .expect_err("the run must not go on without its lock");
+    assert_eq!(e.kind, ErrorKind::Precondition, "{e}");
+    assert!(e.message.contains("another Weftcheck process"), "{e}");
+    assert_eq!(faulty.writes, 3, "no batch is written after the lock was lost");
+}
+
+#[test]
 fn only_one_run_at_a_time() {
     let Some(env) = setup(1000) else { return };
     let mut a = PgDestination::connect(&env.spec.destination).unwrap();
@@ -446,6 +477,7 @@ fn a_changed_spec_does_not_resume_an_incomplete_run() {
         pg: &env.pg,
         writes: 0,
         crash_at: 2,
+        thief: None,
     };
     assert!(run::run(&env.spec, &plan, &mut src, &mut crashing, &mut NullSink).is_err());
     drop((src, crashing));

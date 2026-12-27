@@ -10,18 +10,19 @@ Nothing else is listed: an engine pair without an end-to-end test is refused, no
 (ADR-011). Engines that were evaluated but are not implemented are listed with their reason in `weftcheck
 connectors`, docs/3.0/database-research.md and docs/3.0/ecosystem-research.md (see "Not supported" below).
 
-| from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB | TiDB | SQL Server | MongoDB | Redis | Valkey |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **PostgreSQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
-| **MySQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
-| **MariaDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
-| **SQLite** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
-| **CockroachDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | limited | — | — |
-| **TiDB** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
-| **SQL Server** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
-| **MongoDB** | limited | limited | limited | limited | limited | limited (Linux) | limited (Linux) | limited | — | — |
-| **Redis** | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
-| **Valkey** | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
+| from \ to | PostgreSQL | MySQL | MariaDB | SQLite | CockroachDB | YugabyteDB | TiDB | SQL Server | MongoDB | Redis | Valkey |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **PostgreSQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | tested (Linux) | limited | — | — |
+| **MySQL** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | tested (Linux) | limited | — | — |
+| **MariaDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | tested (Linux) | limited | — | — |
+| **SQLite** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | tested (Linux) | limited | — | — |
+| **CockroachDB** | tested | tested | tested | tested | tested | tested (Linux) | tested (Linux) | tested (Linux) | limited | — | — |
+| **YugabyteDB** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
+| **TiDB** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
+| **SQL Server** | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | tested (Linux) | limited (Linux) | — | — |
+| **MongoDB** | limited | limited | limited | limited | limited | limited (Linux) | limited (Linux) | limited (Linux) | limited | — | — |
+| **Redis** | — | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
+| **Valkey** | — | — | — | — | — | — | — | — | — | limited (Linux) | limited (Linux) |
 
 "Linux" marks the paths whose server runs only in the Linux CI job: TiDB has no Windows build, and SQL Server runs
 as a Linux container. The Windows job and a Windows workstation skip them with a `SKIPPED` notice.
@@ -44,6 +45,7 @@ Versions tested:
 | MariaDB | 11.8.10 | `mariadb:11.8` service container |
 | SQLite | bundled with `rusqlite` | bundled with `rusqlite` |
 | CockroachDB | 26.4.3 (official Windows binary, secure mode) | 26.4.3 (official Linux binary, secure mode; also on windows-2025) |
+| YugabyteDB | not available (no Windows build) | 2026.1.3.3 (`yugabytedb/yugabyte` pinned by digest, one node, secure mode) |
 | SQL Server | not available (container only) | 2022 CU27 (`mcr.microsoft.com/mssql/server` pinned by digest, Developer edition) |
 | TiDB | not available (no Windows build) | 8.5.8 (`pingcap/tidb` pinned by digest, `auto-tls`) |
 | MongoDB | 8.0.40 (official Windows build, single-node replica set) | 8.0.40 (official Linux build, pinned by SHA-256, single-node replica set; also on windows-2025) |
@@ -97,7 +99,7 @@ gives the evidence and references.
 | Status | Engines |
 |---|---|
 | Planned | Firebird, Amazon DynamoDB, DuckDB |
-| Evaluated, deferred | YugabyteDB ([ADR-013](adr/013-yugabytedb.md)), Amazon Aurora, Oracle Database, SingleStore, Couchbase, Azure Cosmos DB, Aerospike, Apache Cassandra, ScyllaDB, Elasticsearch, OpenSearch, ClickHouse |
+| Evaluated, deferred | Amazon Aurora, Oracle Database, SingleStore, Couchbase, Azure Cosmos DB, Aerospike, Apache Cassandra, ScyllaDB, Elasticsearch, OpenSearch, ClickHouse |
 | Needs research | Google AlloyDB, Vitess, PlanetScale, Amazon DocumentDB, Google Firestore, Snowflake, Google BigQuery, Amazon Redshift, Databricks SQL |
 | Unsupported | IBM Db2, H2, HSQLDB, RavenDB, Apache HBase, Google Bigtable, Apache Druid |
 

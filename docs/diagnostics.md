@@ -52,6 +52,7 @@ compiler gains a code without a corpus case.
 | E119 | SQLite destination table is not STRICT | recreate it with `STRICT`: non-STRICT affinity silently converts values |
 | E120 | MySQL or MariaDB destination table is not InnoDB | each batch and its ledger record must commit together: `ALTER TABLE … ENGINE=InnoDB` |
 | E121 | MongoDB destination collection has no enforced validator that declares `_id` | add a `$jsonSchema` validator with `_id` among its properties, `validationLevel: "strict"`, `validationAction: "error"` (ADR-012) |
+| E122 | YugabyteDB source table cannot be read by key range: its primary key is hash-sharded, it has none, or `source_key` is not its primary key | declare a range-sharded primary key, for example `PRIMARY KEY (id ASC)`, and read by it (docs/3.1/yugabytedb.md) |
 
 ## Warnings (W1xx)
 
