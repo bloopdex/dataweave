@@ -1,8 +1,9 @@
 # Proposed changes to the BloopLab Source of Truth — Weftcheck
 
-**Status: PROPOSED, not applied.** The intake prompt says: "Do not update the canonical BloopLab Source of Truth
-automatically. Propose the required changes and wait for authorization before modifying canonical project
-status." The Source of Truth has not been modified. Apply these changes only after the owner approves them.
+**Status: APPLIED on 2026-12-27, in Source of Truth version 1.0.45**, after the owner authorized it in the
+close-out brief. It was applied with the current facts, not the 1.0 text below: §6.12 and the §8 row describe
+3.1.0, MAINTENANCE and the 2.0.1 security release. The Logseq copy of the Source of Truth (1.0.37) was not changed;
+§21 item 9 records the two copies. This file is kept as the record of what was proposed.
 
 **Target file:** `A:\BloopLab\BloopLab-SOURCE-OF-TRUTH.md`, version 1.0.44 (2026-12-25).
 

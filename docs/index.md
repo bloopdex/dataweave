@@ -23,5 +23,6 @@
 - [3.0/](3.0/): the database and ecosystem research, and the YugabyteDB evaluation
 - [3.1/](3.1/): YugabyteDB registration evidence (ADR-013 compliance) and the PostgreSQL/YugabyteDB benchmarks
 - [2.0/](2.0/): the 2.0 audit, database research, feature evaluation, security review, status and completion report
-- [project/](project/): the 1.0 completion report, Phase 0 report (22 sections), Source of Truth change proposal
+- [security/](security/): security investigations ([2.0 body composition](security/2.0-body-composition.md), fixed in 2.0.1 and 3.0.0)
+- [project/](project/): the 1.0 completion report, Phase 0 report (22 sections), Source of Truth change proposal (applied)
 - [research/phase-0-research.md](research/phase-0-research.md): the research behind the design

@@ -9,6 +9,9 @@ Handover for Weftcheck 3.1.0. The 3.0, 2.0 and 1.0 handover text below is kept w
   Releases are tags `vX.Y.Z`, built and published by `.github/workflows/release.yml`. A manual run of that
   workflow, given a version, builds a release candidate and publishes nothing.
 - The crates are not published to crates.io (`publish = false`). The container image is `ghcr.io/bloopdex/weftcheck`.
+- Release lines: 3.1.0 is the latest release (from `main`). The 2.0 line gets security fixes on the protected
+  branch `release/2.0` (2.0.1, 2026-12-27; see SECURITY.md). 3.0.x has no maintenance branch: 3.1 is compatible with
+  it (same spec, ledger and JSON formats).
 - 3.1 evidence: server identity in [adr/015-postgresql-family-server-identity.md](adr/015-postgresql-family-server-identity.md),
   YugabyteDB in [3.1/yugabytedb.md](3.1/yugabytedb.md) and [3.1/benchmarks.md](3.1/benchmarks.md).
 - The 3.0 engine research is in [3.0/database-research.md](3.0/database-research.md) and
@@ -98,6 +101,15 @@ The engine variables are in [testing.md](testing.md).
    - tag `main` with `vX.Y.Z` and push the tag. The release workflow checks the versions and the changelog, runs
      every CI gate, and publishes archives, `SHA256SUMS`, the GitHub release and the GHCR image. Check the
      workflow's result before announcing anything.
+4. Patch release of an older line (for example 2.0.x):
+   - branch `release/X.Y` from the `vX.Y.0` tag, once, and protect it with the same required checks as `main`;
+   - open the fix as a pull request against `release/X.Y`. Bump the patch version and date its CHANGELOG section
+     in the same pull request, then squash-merge it once every check passes;
+   - tag the merge commit `vX.Y.Z`. The release workflow that runs is the one on that commit;
+   - before tagging, make sure that workflow cannot take Latest from the newer line. It must pass `--latest=false`
+     to `gh release create` and `flavor: latest=false` to `docker/metadata-action`, which otherwise adds `latest`
+     to any semver tag. `release/2.0` has both; `main`'s workflow does not, because `main` is always the newest line;
+   - copy the CHANGELOG section into `main`'s CHANGELOG, and publish any advisory once the release exists.
 
 ## Evolution candidates
 
@@ -105,6 +117,9 @@ Ordered by value to the core claim, verified migrations. Each needs the evaluati
 work starts.
 
 Done in 2.0: CI on hosted runners, `timestamp(p)` precision, MySQL, MariaDB and SQLite sources.
+Done in 3.0: CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey, the ecosystem overview and compatibility
+advisor, the schema explorer and column mapper. Done in 3.1: PostgreSQL-family server identity (ADR-015), YugabyteDB
+(ADR-013), and taking the run lock again after a reconnect.
 
 1. A PostgreSQL version matrix in CI (13 to 18).
 2. Cancelling a running job between batches (server and CLI).
