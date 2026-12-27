@@ -8,6 +8,20 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ## Unreleased
 
+### Added
+
+- **YugabyteDB (YSQL) as an engine**, `engine = "yugabytedb"`, source and destination, through the PostgreSQL
+  connector (ADR-013, docs/connectors/yugabytedb.md). 17 new paths: to and from every engine except Redis and
+  Valkey, itself included (MongoDB with limitations); 85 in all. Tested in Linux CI against 2026.1.3.3, one node, in
+  secure mode.
+  - The connector checks that the server is YugabyteDB 2025.1 or later, and that advisory locks (the run lock) are
+    enabled.
+  - Source snapshots are read-only and deferrable, so long reads do not hit read restarts.
+  - **E122:** a YugabyteDB source table must have a range-sharded primary key (`PRIMARY KEY (id ASC)`) and be read
+    by it. On a hash-sharded key every key-range read is a full scan, which makes a migration quadratic
+    (docs/3.1/benchmarks.md). Hash-sharded destinations are accepted.
+- `ci/bench/postgres-family.sh`: copy and verification times between PostgreSQL and YugabyteDB.
+
 ### Changed
 
 - **The PostgreSQL connector identifies every server before using it** (ADR-015). A connection is refused, with

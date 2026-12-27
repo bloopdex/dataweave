@@ -67,7 +67,7 @@ Abbreviations:
 | Firebird | Relational | Firebird wire | `rsfbclient-rust`, `firebirust` (pure Rust) | yes | yes (`SNAPSHOT`, `READ ONLY`) | Planned |
 | H2 | Relational (Java) | PostgreSQL wire (experimental) | `postgres` via PG mode | unverified via PG mode | unverified | Rejected |
 | HSQLDB | Relational (Java) | HSQL/HTTP listeners | none | yes (in-engine) | MVCC mode exists | Rejected |
-| YugabyteDB | Distributed SQL | PostgreSQL wire | `postgres` (existing) | yes (CI) | yes (CI); `DEFERRABLE` needed | Evaluated and deferred |
+| YugabyteDB | Distributed SQL | PostgreSQL wire | `postgres` (existing) | yes (CI) | yes (CI); `DEFERRABLE` needed | Evaluated and deferred in 3.0; registered in 3.1 |
 | SingleStore | Distributed SQL | MySQL wire | `mysql` (existing), untested | yes (transactions) | no: READ COMMITTED only | Evaluated and deferred |
 | Vitess | Sharded MySQL | MySQL wire (vtgate) | `mysql` (existing), untested | only with TwoPC; no isolation | unverified across shards | Requires further research |
 | PlanetScale | Managed Vitess / Postgres | MySQL or PostgreSQL wire | existing clients | as Vitess / PostgreSQL | as Vitess / PostgreSQL | Requires further research |
@@ -201,6 +201,8 @@ source. The first risk is driver maturity, which is roadmap item 2.
 
 ### YugabyteDB — Evaluated and deferred
 
+- **Update (3.1).** Registered as the engine `yugabytedb` once the section 7 requirements were met: see
+  docs/3.1/yugabytedb.md. The 3.0 text below is kept as written.
 - **Evidence.** Unchanged from docs/3.0/yugabytedb-evaluation.md and ADR-013. In CI, the existing PostgreSQL
   connector passed discovery, copy, verification, tamper detection, the advisory lock and snapshot reads against
   2026.1.3.3.
@@ -475,6 +477,8 @@ source. The first risk is driver maturity, which is roadmap item 2.
 - **Decision.** `[DESIGNED]` Requires further research.
 
 ## 7. YugabyteDB: next milestone
+
+Met in 3.1 (docs/3.1/yugabytedb.md gives the requirement-by-requirement evidence).
 
 Registration follows ADR-013 point 3, unchanged. All of it lands in the same change, with Linux CI evidence:
 

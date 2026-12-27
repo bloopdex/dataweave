@@ -135,7 +135,7 @@ impl Source for PgSource {
     fn begin_snapshot(&mut self) -> Result<()> {
         let ctx = self.ctx();
         self.client
-            .batch_execute("START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .batch_execute(crate::snapshot_sql(self.ep.engine))
             .map_err(|e| pg_error(e, &ctx))
     }
 

@@ -4,9 +4,11 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 
 ## Scope
 
-- **Engines:** PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, TiDB, SQL Server, MongoDB, Redis and Valkey, as
-  sources and as destinations, on the 68 paths in [compatibility.md](compatibility.md) (SQLite destinations: STRICT
-  tables, E119; MySQL/MariaDB destinations: InnoDB, E120). Every listed pair is tested end to end; the page gives
+- **Engines:** PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB, SQL Server, MongoDB, Redis and
+  Valkey, as sources and as destinations, on the 85 paths in [compatibility.md](compatibility.md) (SQLite destinations:
+  STRICT tables, E119; MySQL/MariaDB destinations: InnoDB, E120; YugabyteDB sources: range-sharded primary keys,
+  E122). YugabyteDB evidence is from one node; a YugabyteDB snapshot lasts as long as the server keeps its history
+  (15 minutes by default), so a longer verification fails ([connectors/yugabytedb.md](connectors/yugabytedb.md)). Every listed pair is tested end to end; the page gives
   the versions and each path's limits. Engines that were evaluated but not implemented are refused with the reason
   (E010).
 - **One source table per target.** No joins, no merging several tables into one, no nesting of child rows.

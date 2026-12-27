@@ -616,6 +616,34 @@ fn prepare<'a>(cx: &mut Ctx, t: &'a TargetSpec, source: &'a Dataset, dest: &'a D
         );
         ok = false;
     }
+    // YugabyteDB: the copy pages and verification reads by key range. On a hash-sharded key each such read scans and
+    // sorts the whole table, so the cost grows with the square of the table (docs/3.1/yugabytedb.md).
+    if source.engine == Engine::Yugabyte {
+        let other_key = t
+            .source_key
+            .as_ref()
+            .is_some_and(|k| !k.iter().map(|l| &l.value).eq(src.primary_key.iter()));
+        let why = if !src.strict {
+            Some("its primary key is hash-sharded (or it has none)")
+        } else if other_key {
+            Some("source_key is not its primary key")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            cx.err(
+                "E122",
+                &t.from,
+                0,
+                format!(
+                    "YugabyteDB source table {:?} cannot be read by key range: {why}",
+                    src.name
+                ),
+                Some("declare a range-sharded primary key, for example PRIMARY KEY (id ASC), and read by it".into()),
+            );
+            ok = false;
+        }
+    }
 
     // Source key.
     let names: Vec<(String, &Located<String>)> = match &t.source_key {

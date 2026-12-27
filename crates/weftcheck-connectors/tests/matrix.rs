@@ -16,6 +16,7 @@ use weftcheck_testkit::mongodb::MongoServer;
 use weftcheck_testkit::mssql::MsServer;
 use weftcheck_testkit::mysql::{Flavor, MyServer, TEST_PASSWORD};
 use weftcheck_testkit::redis::{self as kv, KvServer};
+use weftcheck_testkit::yugabyte::YbServer;
 
 const EVIDENCE: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
@@ -29,6 +30,7 @@ struct Servers {
     mongo: Option<MongoServer>,
     redis: Option<KvServer>,
     valkey: Option<KvServer>,
+    yb: Option<YbServer>,
     dir: tempfile::TempDir,
     seq: std::cell::Cell<u32>,
 }
@@ -43,7 +45,7 @@ struct Db {
 
 fn ddl(e: Engine) -> String {
     let (int, bigint, text100, text20, dec12, dec10, ts, boolean, bytes, date, longtext, tail) = match e {
-        Engine::Postgres | Engine::Cockroach => (
+        Engine::Postgres | Engine::Cockroach | Engine::Yugabyte => (
             "integer",
             "bigint",
             "varchar(100)",
@@ -92,11 +94,18 @@ fn ddl(e: Engine) -> String {
         Engine::Redis | Engine::Valkey => unreachable!("key-value fixtures come from KV_FIXTURE"),
     };
     format!(
-        "CREATE TABLE customers (id {int} PRIMARY KEY, email {text100} NOT NULL, name {text100}, \
+        "CREATE TABLE customers (id {int}{pk}, email {text100} NOT NULL, name {text100}, \
          balance {dec12} NOT NULL, created {ts} NOT NULL, active {boolean} NOT NULL, note {longtext}, \
-         payload {bytes}){tail};\n\
-         CREATE TABLE orders (id {bigint} PRIMARY KEY, customer_id {int}{inline}, \
-         amount {dec10} NOT NULL, placed_on {date} NOT NULL, status {text20} NOT NULL{fk}){tail};\n",
+         payload {bytes}{range}){tail};\n\
+         CREATE TABLE orders (id {bigint}{pk}, customer_id {int}{inline}, \
+         amount {dec10} NOT NULL, placed_on {date} NOT NULL, status {text20} NOT NULL{fk}{range}){tail};\n",
+        // A YugabyteDB source is read by key range, which needs a range-sharded key (E122).
+        pk = if e == Engine::Yugabyte { "" } else { " PRIMARY KEY" },
+        range = if e == Engine::Yugabyte {
+            ", PRIMARY KEY (id ASC)"
+        } else {
+            ""
+        },
         inline = if e.is_mysql_family() {
             ""
         } else {
@@ -182,11 +191,11 @@ fn kv_fixture(c: &mut redis::Connection) {
 
 fn data(e: Engine) -> String {
     let b = |v: bool| match e {
-        Engine::Postgres | Engine::Cockroach => v.to_string(),
+        e if e.is_postgres_family() => v.to_string(),
         _ => (v as u8).to_string(),
     };
     let bytes = |hex: &str| match e {
-        Engine::Postgres | Engine::Cockroach => format!("'\\x{hex}'::bytea"),
+        e if e.is_postgres_family() => format!("'\\x{hex}'::bytea"),
         Engine::Mssql => format!("0x{hex}"),
         _ => format!("X'{hex}'"),
     };
@@ -227,6 +236,7 @@ impl Servers {
             mongo: MongoServer::start(),
             redis: KvServer::start(kv::Flavor::Redis),
             valkey: KvServer::start(kv::Flavor::Valkey),
+            yb: YbServer::start(),
             dir: tempfile::tempdir().unwrap(),
             seq: Default::default(),
         }
@@ -254,6 +264,7 @@ impl Servers {
             Engine::Postgres => self.pg.is_some(),
             Engine::Sqlite => true,
             Engine::Cockroach => self.crdb.is_some(),
+            Engine::Yugabyte => self.yb.is_some(),
             Engine::Mssql => self.mssql.is_some(),
             Engine::Mongodb => self.mongo.is_some(),
             Engine::Redis | Engine::Valkey => self.kv(e).is_some(),
@@ -335,6 +346,20 @@ impl Servers {
                     name,
                 }
             }
+            Engine::Yugabyte => {
+                let yb = self.yb.as_ref().unwrap();
+                let name = yb.create_database("m");
+                yb.exec(&name, &sql);
+                Db {
+                    engine: e,
+                    toml: format!(
+                        "engine = \"yugabytedb\"\nurl = \"{}\"\ntls = \"verify-full\"\nca_file = '{}'\n",
+                        yb.url(&name),
+                        yb.ca_file().display()
+                    ),
+                    name,
+                }
+            }
             Engine::Mssql => {
                 let ms = self.mssql.as_ref().unwrap();
                 let name = ms.create_database("m");
@@ -367,6 +392,7 @@ impl Servers {
         match db.engine {
             Engine::Postgres => self.pg.as_ref().unwrap().exec(&db.name, sql),
             Engine::Cockroach => self.crdb.as_ref().unwrap().exec(Some(&db.name), sql),
+            Engine::Yugabyte => self.yb.as_ref().unwrap().exec(&db.name, sql),
             Engine::Mysql | Engine::Mariadb | Engine::Tidb => self.my(db.engine).unwrap().exec_in(&db.name, sql),
             Engine::Mssql => self.mssql.as_ref().unwrap().exec(&db.name, sql),
             Engine::Mongodb => {
@@ -460,6 +486,9 @@ fn load(text: &str) -> Spec {
         }
         if ep.engine == Engine::Cockroach {
             ep.password = Some(Secret::new(weftcheck_testkit::cockroach::TEST_PASSWORD));
+        }
+        if ep.engine == Engine::Yugabyte {
+            ep.password = Some(Secret::new(weftcheck_testkit::yugabyte::TEST_PASSWORD));
         }
         if ep.engine == Engine::Mssql {
             ep.password = Some(Secret::new(weftcheck_testkit::mssql::TEST_PASSWORD));

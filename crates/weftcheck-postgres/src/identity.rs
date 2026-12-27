@@ -1,7 +1,8 @@
 //! Which server answered a PostgreSQL-protocol connection (docs/adr/015-postgresql-family-server-identity.md).
 //!
-//! The connector serves PostgreSQL and CockroachDB, and they differ in ways the connector relies on: CockroachDB's
-//! advisory-lock functions succeed without locking, and its catalog lists hidden columns. Every connection is
+//! The connector serves PostgreSQL, CockroachDB and YugabyteDB, and they differ in ways the connector relies on:
+//! CockroachDB's advisory-lock functions succeed without locking and its catalog lists hidden columns; YugabyteDB
+//! needs deferrable snapshots, a 2025.1 floor and range-sharded source keys. Every connection is
 //! identified before it is used, and refused unless the server is the engine the spec names. Every later
 //! `ep.engine` branch therefore describes the server, not only the configuration.
 //!
@@ -105,7 +106,7 @@ pub(crate) fn identify(s: &Signals) -> Identity {
         let release = word_after(banner.split("-YB-").nth(1).unwrap_or(""), "")
             .map(|w| w.split('-').next().unwrap_or(w))
             .unwrap_or("?");
-        return Identity::Other(format!("YugabyteDB {release}"));
+        return Identity::Served(Engine::Yugabyte, release.to_string());
     }
     if s.aurora_functions {
         return Identity::Other("Aurora PostgreSQL".into());
@@ -119,10 +120,23 @@ pub(crate) fn identify(s: &Signals) -> Identity {
     }
 }
 
+/// YugabyteDB releases are numbered `<year>.<n>.…` from 2024.1; earlier ones are `2.x`. The floor is 2025.1
+/// (ADR-013): advisory locks first exist there.
+fn yb_supported(release: &str) -> bool {
+    let mut parts = release.split('.').map(|p| p.parse::<u32>().ok());
+    matches!((parts.next().flatten(), parts.next().flatten()), (Some(y), Some(n)) if (y, n) >= (2025, 1))
+}
+
 /// Refuses a server that is not the engine the spec names.
 pub(crate) fn check(configured: Engine, id: &Identity, ctx: &str) -> Result<()> {
     let display = configured.descriptor().display;
     match id {
+        Identity::Served(Engine::Yugabyte, v) if configured == Engine::Yugabyte && !yb_supported(v) => {
+            Err(Error::precondition(format!(
+                "{ctx}: YugabyteDB {v} is too old; Weftcheck needs 2025.1 or later"
+            ))
+            .with_hint("advisory locks, which the run lock uses, exist from YugabyteDB 2025.1"))
+        }
         Identity::Served(e, _) if *e == configured => Ok(()),
         Identity::Served(e, v) => Err(Error::precondition(format!(
             "{ctx}: the server is {} {v}, but the spec says engine = \"{configured}\"",
@@ -199,7 +213,7 @@ mod tests {
         );
         assert_eq!(
             identify(&sig(YB, None, true, false)),
-            Identity::Other("YugabyteDB 2026.1.3.3".into())
+            Identity::Served(Engine::Yugabyte, "2026.1.3.3".into())
         );
     }
 
@@ -271,8 +285,23 @@ mod tests {
         assert!(e.hint.as_deref().unwrap().starts_with("set engine = \"cockroachdb\""));
         let e = check(Engine::Cockroach, &pg, "d").unwrap_err();
         assert!(e.message.contains("the server is PostgreSQL 18.7"), "{e}");
-        let e = check(Engine::Postgres, &Identity::Other("YugabyteDB 2026.1.3.3".into()), "d").unwrap_err();
-        assert_eq!(e.message, "d: the server is YugabyteDB 2026.1.3.3, not PostgreSQL");
+        let yb = |v: &str| Identity::Served(Engine::Yugabyte, v.into());
+        let e = check(Engine::Postgres, &yb("2026.1.3.3"), "d").unwrap_err();
+        assert_eq!(
+            e.message,
+            "d: the server is YugabyteDB 2026.1.3.3, but the spec says engine = \"postgres\""
+        );
+        assert!(e.hint.as_deref().unwrap().starts_with("set engine = \"yugabytedb\""));
+        let e = check(Engine::Postgres, &Identity::Other("Aurora PostgreSQL".into()), "d").unwrap_err();
+        assert_eq!(e.message, "d: the server is Aurora PostgreSQL, not PostgreSQL");
+        // The 2025.1 floor: 2.x releases and 2024.x are refused, later ones accepted.
+        for ok in ["2025.1.0.0", "2025.2.1.0", "2026.1.3.3"] {
+            assert!(check(Engine::Yugabyte, &yb(ok), "d").is_ok(), "{ok}");
+        }
+        for old in ["2.20.8.0", "2024.2.3.0", "2024.1", "?"] {
+            let e = check(Engine::Yugabyte, &yb(old), "d").unwrap_err();
+            assert!(e.message.contains("is too old"), "{old}: {e}");
+        }
         let e = check(Engine::Postgres, &Identity::Ambiguous("why".into()), "d").unwrap_err();
         assert!(
             e.message.contains("cannot tell which database server this is (why)"),

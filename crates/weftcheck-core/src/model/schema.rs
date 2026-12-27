@@ -10,6 +10,7 @@ pub enum Engine {
     Mysql,
     Mariadb,
     Cockroach,
+    Yugabyte,
     Tidb,
     Mssql,
     Mongodb,
@@ -161,7 +162,8 @@ pub struct Table {
     pub foreign_keys: Vec<ForeignKey>,
     /// Planner estimate, for plans only.
     pub estimated_rows: Option<u64>,
-    /// SQLite `STRICT` tables; always true for PostgreSQL.
+    /// The table meets its engine's requirement: SQLite `STRICT` (E119), MySQL-family InnoDB (E120), a MongoDB
+    /// validator declaring `_id` (E121), a YugabyteDB range-sharded primary key (E122). Always true for PostgreSQL.
     pub strict: bool,
 }
 

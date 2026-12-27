@@ -12,6 +12,7 @@ pub mod mongodb;
 pub mod mssql;
 pub mod mysql;
 pub mod redis;
+pub mod yugabyte;
 pub use mysql::{Flavor, MyServer};
 
 pub struct PgCluster {

@@ -32,7 +32,7 @@ sqlserver|SQL Server|engine|WEFTCHECK_REQUIRE_MSSQL|url:WEFTCHECK_MSSQL_URL+WEFT
 mongodb|MongoDB|engine|WEFTCHECK_REQUIRE_MONGODB|bin:WEFTCHECK_MONGOD_BIN:mongod|-p weftcheck-mongodb|linux,windows
 redis|Redis|engine|WEFTCHECK_REQUIRE_REDIS|bin:WEFTCHECK_REDIS_BIN:redis-server|-p weftcheck-redis|linux
 valkey|Valkey|engine|WEFTCHECK_REQUIRE_VALKEY|bin:WEFTCHECK_VALKEY_BIN:valkey-server|-p weftcheck-redis|linux
-yugabytedb|YugabyteDB|evaluation|WEFTCHECK_REQUIRE_YB|url:WEFTCHECK_YB_URL|-p weftcheck-connectors --test yugabyte|linux'
+yugabytedb|YugabyteDB|engine|WEFTCHECK_REQUIRE_YB|url:WEFTCHECK_YB_CONTAINER|-p weftcheck-cli --test yugabyte|linux'
 
 # The cross-engine matrix runs after the engines' own tests: it tests every path between configured engines.
 MATRIX='-p weftcheck-connectors --test matrix'
