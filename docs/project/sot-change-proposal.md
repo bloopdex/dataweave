@@ -119,5 +119,4 @@ Source of Truth has still not been modified.
 - **§8 row, "Tests":** Linux CI requires every engine's real server; Windows CI requires PostgreSQL, SQLite,
   CockroachDB and MongoDB. Skips are reported, never counted as passes.
 - **§21 item 8:** hosting is decided (GitHub, public). Remaining owner decision: applying this proposal.
-
 - **§23:** one row per release (2.0.0 and 3.0.0 released; 3.1.0 when released), written when each happens.
