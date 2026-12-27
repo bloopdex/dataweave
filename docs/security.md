@@ -73,5 +73,5 @@ Row errors raised by Weftcheck itself never contain the value. A unit test check
 
 ## Reporting a vulnerability
 
-Contact the maintainers privately before disclosing. See the repository's README for the contact address once one
-is published; until then, open no public issue for a vulnerability.
+Report it privately through GitHub's private vulnerability reporting, as [SECURITY.md](../SECURITY.md) describes.
+Do not open a public issue for a vulnerability. Published advisories are listed in SECURITY.md.

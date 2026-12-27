@@ -91,8 +91,14 @@ What Weftcheck does not do, or does with a stated limit. Each item says what hap
 
   A server or proxy that deliberately imitates another product is not detected. TLS `verify-full` authenticates
   the host, not the product.
-- **Paths tested only on Linux.** TiDB, SQL Server, Redis and Valkey have no Windows build or run as Linux
-  containers. Their paths are tested in Linux CI only; on Windows they are skipped with a notice.
+- **Paths tested only on Linux.** YugabyteDB, TiDB, SQL Server, Redis and Valkey have no Windows build or run as
+  Linux containers. Their paths are tested in Linux CI only; on Windows they are skipped with a notice.
+- **YugabyteDB evidence is narrow.** It comes from one single-node server, version 2026.1.3.3, on Linux. Multi-node
+  clusters, colocated databases, YugabyteDB Aeon and a server with
+  `yb_silence_advisory_locks_not_supported_error` on were not tested
+  ([3.1/yugabytedb.md](3.1/yugabytedb.md#not-tested)).
+- **macOS is built, not tested.** The release builds an `aarch64-apple-darwin` archive, but no test suite runs on
+  macOS. The test suites run on Linux and Windows.
 - **Limited paths.** Paths to and from MongoDB go through the collection's validator and one Json column for
   other fields (ADR-012). Redis and Valkey have no snapshot reads, so a change after the copy makes verification
   not established. Each path's notes say what it does not preserve.
