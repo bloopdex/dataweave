@@ -1,7 +1,7 @@
 //! Server identity on the PostgreSQL connector (docs/adr/015-postgresql-family-server-identity.md), against real
 //! servers: a connection is refused, with the engine to use, when the server is not the engine the spec names.
 //! Each server is skipped (and reported) when it is not available, unless its WEFTCHECK_REQUIRE_* is set.
-//! YugabyteDB is covered by tests/yugabyte.rs (Linux CI).
+//! YugabyteDB is covered by crates/weftcheck-cli/tests/yugabyte.rs (Linux CI).
 
 use weftcheck_core::Error;
 use weftcheck_core::spec::{self, Endpoint, Secret};

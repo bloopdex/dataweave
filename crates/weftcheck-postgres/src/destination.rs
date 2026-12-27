@@ -33,8 +33,23 @@ fn parse_key(s: &str) -> Result<Vec<String>> {
 
 impl PgDestination {
     pub fn connect(ep: &Endpoint) -> Result<Self> {
+        let mut client = connect(ep, false)?;
+        // YugabyteDB: the run lock is an advisory lock, which the server refuses when its flag is off.
+        if ep.engine == weftcheck_core::model::Engine::Yugabyte {
+            let on: Option<String> = client
+                .query_one("SELECT current_setting('yb_enable_advisory_locks', true)", &[])
+                .map_err(|e| pg_error(e, &format!("destination {}", ep.describe())))?
+                .get(0);
+            if on.as_deref() != Some("on") {
+                return Err(Error::precondition(format!(
+                    "destination {}: advisory locks are disabled on this YugabyteDB server",
+                    ep.describe()
+                ))
+                .with_hint("the run lock needs them: start the server with ysql_yb_enable_advisory_locks=true"));
+            }
+        }
         Ok(PgDestination {
-            client: connect(ep, false)?,
+            client,
             ep: ep.clone(),
             casts: Casts::new(),
             lock_client: None,
@@ -427,7 +442,7 @@ INSERT INTO {s}.ledger_meta (format) SELECT {LEDGER_FORMAT} WHERE NOT EXISTS (SE
     }
 
     fn begin_snapshot(&mut self) -> Result<()> {
-        self.batch("START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        self.batch(crate::snapshot_sql(self.ep.engine))
     }
 
     fn end_snapshot(&mut self) -> Result<()> {

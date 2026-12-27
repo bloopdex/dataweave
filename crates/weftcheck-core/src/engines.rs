@@ -187,12 +187,13 @@ pub struct Descriptor {
 
 impl Engine {
     /// Every implemented engine, in the order the compatibility matrix lists them.
-    pub const ALL: [Engine; 10] = [
+    pub const ALL: [Engine; 11] = [
         Engine::Postgres,
         Engine::Mysql,
         Engine::Mariadb,
         Engine::Sqlite,
         Engine::Cockroach,
+        Engine::Yugabyte,
         Engine::Tidb,
         Engine::Mssql,
         Engine::Mongodb,
@@ -218,7 +219,7 @@ impl Engine {
 
     /// Engines spoken to with the PostgreSQL protocol and catalog (one adapter crate).
     pub fn is_postgres_family(self) -> bool {
-        matches!(self, Engine::Postgres | Engine::Cockroach)
+        matches!(self, Engine::Postgres | Engine::Cockroach | Engine::Yugabyte)
     }
 
     /// Redis and Valkey share the protocol, the data types and one adapter crate.
@@ -401,6 +402,50 @@ pub static DESCRIPTORS: &[Descriptor] = &[
              ends (CockroachDB's advisory-lock functions do not lock)",
             "hidden columns (such as rowid) are not migrated: a table without a declared primary key needs source_key",
             "ARRAY, INTERVAL, INET, geospatial and other unmodelled types are Opaque: usable only through text()",
+        ],
+    },
+    Descriptor {
+        engine: Engine::Yugabyte,
+        name: "yugabytedb",
+        display: "YugabyteDB",
+        family: Family::Relational,
+        connector: "weftcheck-postgres",
+        tested_versions: "2026.1 (CI: Linux container, one node, secure mode); 2025.1 or later required",
+        source: Support::Supported,
+        destination: Support::Supported,
+        addressing: Addressing::Server {
+            schemes: &["postgresql://", "postgres://"],
+            default_port: 5433,
+            schema_is_database: false,
+            default_schema: "public",
+            ledger: Ledger::OwnSchema,
+        },
+        auth: &[Auth::Password],
+        capabilities: Capabilities {
+            snapshot: Snapshot::Bounded(
+                "a repeatable-read, read-only, deferrable transaction, valid while the server keeps its history \
+                 (timestamp_history_retention_interval_sec, 15 minutes by default)",
+            ),
+            ..SQL_SERVER_CAPS
+        },
+        rules: ValueRules {
+            uuid_as_bytes: false,
+            text_refuses_nul: true,
+            binary_key_equality: true,
+            range: Some(|c, v| pg_range(&c.ty, v)),
+        },
+        source_privileges: "CONNECT; USAGE on the schema; SELECT on the mapped tables",
+        destination_privileges: "CONNECT; INSERT and SELECT on the mapped tables; CREATE on the database (once, for \
+                                 the ledger schema) or a pre-created ledger schema with CREATE, INSERT and SELECT",
+        mapping: None,
+        limitations: &[
+            "YSQL only (YCQL is a different data model)",
+            "a source table needs a range-sharded primary key (PRIMARY KEY (id ASC)): reads by key range on a \
+             hash-sharded key scan the whole table, so it is refused (E122)",
+            "evidence is from one node: multi-node clusters (distributed transactions across nodes, clock skew) are \
+             not tested",
+            "the run lock is a session advisory lock: yb_enable_advisory_locks must be on (the default from 2025.1)",
+            "arrays, ranges, intervals, network, geometric and composite types are Opaque: usable only through text()",
         ],
     },
     Descriptor {
@@ -666,15 +711,6 @@ use Support::{Deferred, Planned, Research, Unsupported};
 /// docs/3.0/ecosystem-research.md: the evidence and references behind each status and reason.
 pub static CANDIDATES: &[Candidate] = &[
     // Relational and distributed SQL
-    c(
-        "yugabytedb",
-        "YugabyteDB",
-        Relational,
-        Deferred,
-        "ADR-013: the PostgreSQL connector works against it in CI; registration waits for server identity checks, \
-         READ ONLY DEFERRABLE snapshots, a 2025.1 minimum, hash-sharded key reads, crash and resume, TLS, \
-         least-privilege roles and full matrix evidence",
-    ),
     c(
         "aurora",
         "Amazon Aurora",

@@ -66,7 +66,7 @@ const KEY_VALUE: &[&str] = &[
 /// Where the evidence for every path lives.
 const MATRIX_TEST: &str = "weftcheck-connectors/tests/matrix.rs::every_listed_path_migrates_and_verifies";
 
-use Engine::{Cockroach, Mariadb, Mongodb, Mssql, Mysql, Postgres, Redis, Sqlite, Tidb, Valkey};
+use Engine::{Cockroach, Mariadb, Mongodb, Mssql, Mysql, Postgres, Redis, Sqlite, Tidb, Valkey, Yugabyte};
 
 pub const MATRIX: &[Path] = &[
     p(Postgres, Postgres, MATRIX_TEST),
@@ -118,6 +118,21 @@ pub const MATRIX: &[Path] = &[
     p(Sqlite, Mssql, MATRIX_TEST),
     p(Cockroach, Mssql, MATRIX_TEST),
     p(Tidb, Mssql, MATRIX_TEST),
+    p(Yugabyte, Yugabyte, MATRIX_TEST),
+    p(Yugabyte, Postgres, MATRIX_TEST),
+    p(Yugabyte, Mysql, MATRIX_TEST),
+    p(Yugabyte, Mariadb, MATRIX_TEST),
+    p(Yugabyte, Sqlite, MATRIX_TEST),
+    p(Yugabyte, Cockroach, MATRIX_TEST),
+    p(Yugabyte, Tidb, MATRIX_TEST),
+    p(Yugabyte, Mssql, MATRIX_TEST),
+    p(Postgres, Yugabyte, MATRIX_TEST),
+    p(Mysql, Yugabyte, MATRIX_TEST),
+    p(Mariadb, Yugabyte, MATRIX_TEST),
+    p(Sqlite, Yugabyte, MATRIX_TEST),
+    p(Cockroach, Yugabyte, MATRIX_TEST),
+    p(Tidb, Yugabyte, MATRIX_TEST),
+    p(Mssql, Yugabyte, MATRIX_TEST),
     limited(Mongodb, Mongodb, MONGO_BOTH),
     limited(Mongodb, Postgres, MONGO_OUT),
     limited(Mongodb, Mysql, MONGO_OUT),
@@ -126,6 +141,7 @@ pub const MATRIX: &[Path] = &[
     limited(Mongodb, Cockroach, MONGO_OUT),
     limited(Mongodb, Tidb, MONGO_OUT),
     limited(Mongodb, Mssql, MONGO_OUT),
+    limited(Mongodb, Yugabyte, MONGO_OUT),
     limited(Postgres, Mongodb, MONGO_IN),
     limited(Mysql, Mongodb, MONGO_IN),
     limited(Mariadb, Mongodb, MONGO_IN),
@@ -133,6 +149,7 @@ pub const MATRIX: &[Path] = &[
     limited(Cockroach, Mongodb, MONGO_IN),
     limited(Tidb, Mongodb, MONGO_IN),
     limited(Mssql, Mongodb, MONGO_IN),
+    limited(Yugabyte, Mongodb, MONGO_IN),
     limited(Redis, Redis, KEY_VALUE),
     limited(Valkey, Valkey, KEY_VALUE),
     limited(Redis, Valkey, KEY_VALUE),

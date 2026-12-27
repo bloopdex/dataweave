@@ -35,6 +35,14 @@ const NOT_HIDDEN: &str = "
 AND NOT EXISTS (SELECT 1 FROM information_schema.columns ic WHERE ic.table_schema = n.nspname
                 AND ic.table_name = c.relname AND ic.column_name = a.attname AND ic.is_hidden = 'YES')";
 
+/// YugabyteDB: how many leading primary-key columns are hash-sharded (`yb_table_properties`). A table without a declared
+/// primary key is sharded by a hidden hash key, so it reports one too. Partitioned parents have no tablets and are left
+/// out: they are treated as hash-sharded (not range-readable).
+const YB_HASH_COLUMNS: &str = "
+SELECT c.relname, p.num_hash_key_columns::int8
+FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, LATERAL yb_table_properties(c.oid) p
+WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT coalesce(c.relispartition, false)";
+
 const COLUMNS_ORDER: &str = "
 ORDER BY c.relname, a.attnum";
 
@@ -211,6 +219,16 @@ pub fn discover(client: &mut Client, engine: Engine, schema: &str, context: &str
             if !t.uniques.contains(&cols) {
                 t.uniques.push(cols);
             }
+        }
+    }
+    // YugabyteDB: `strict` means the primary key is range-sharded, so it can serve reads by key range (E122).
+    if engine == Engine::Yugabyte {
+        let mut hash: HashMap<String, i64> = HashMap::new();
+        for r in client.query(YB_HASH_COLUMNS, &[&schema]).map_err(err)? {
+            hash.insert(r.get(0), r.get(1));
+        }
+        for t in tables.values_mut() {
+            t.strict = hash.get(&t.name) == Some(&0);
         }
     }
     // A key over a column that is not listed (a hidden one) is not usable: the table then has no such key.

@@ -530,6 +530,21 @@ fn diagnostics_corpus_covers_every_code() {
             }),
         ),
         (
+            "E122",
+            "hash-sharded",
+            Box::new(move || {
+                let mut src = source();
+                src.engine = Engine::Yugabyte;
+                src.tables.get_mut("orders").unwrap().strict = false;
+                let text = SPEC.replacen(
+                    "engine = \"postgres\"\nurl = \"postgres://reader@",
+                    "engine = \"yugabytedb\"\nurl = \"postgres://reader@",
+                    1,
+                );
+                (text, src, dest())
+            }),
+        ),
+        (
             "W101",
             "regions",
             Box::new(move || {
