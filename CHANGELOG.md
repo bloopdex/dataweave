@@ -10,16 +10,19 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 
 ## 2.0.1 — 2026-12-27
 
+Security release for the 2.0 line, from the `release/2.0` branch.
+
 ### Security
 
 - **weftcheck-server: a migration body cannot add keys to its source endpoint.** A body that is not valid TOML on its
   own is now refused with its located syntax error (E001) before the connection sections are appended. Before, an
-  operator could save a source connection whose `schema` or `ledger_schema` contained a TOML string delimiter, and
-  a body that ended inside a string in its own `[source]` table. The composed spec then kept the saved host but
-  took the body's `password_env`: the server sent the value of one of its own environment variables (for example
-  `WEFTCHECK_SECRET_KEY`, when the key is set that way) as the password to the saved host. It needs an Operator
-  account. The connection's host, user, database and engine could not be changed. Details:
-  docs/security/2.0-body-composition.md. The same fix is in 3.0.0.
+  Operator could save a source connection whose `schema` or `ledger_schema` held a TOML string delimiter, together
+  with a body that left a string open in its own `[source]` table. The server then used the body's `password_env`
+  and sent that server environment variable's value as the password to the saved host. The host, user, database
+  and engine could not be changed. Medium, CVSS 3.1 6.5:
+  [GHSA-c3c3-hqrr-vmj5](https://github.com/bloopdex/dataweave/security/advisories/GHSA-c3c3-hqrr-vmj5),
+  [docs/security/2.0-body-composition.md](docs/security/2.0-body-composition.md). The same fix is in 3.0.0.
+- 2.0.x releases no longer take the Latest GitHub release or the `latest` image tag.
 
 ## 2.0.0 — 2026-12-26
 
