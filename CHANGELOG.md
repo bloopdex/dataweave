@@ -6,7 +6,17 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
-## Unreleased
+## 3.1.0
+
+Weftcheck 3.1 makes the PostgreSQL connector identify every server before using it (ADR-015), and adds YugabyteDB
+as an eleventh engine (ADR-013) on 17 more tested paths, 85 in all. YugabyteDB is tested on one node in Linux CI;
+docs/3.1/yugabytedb.md gives the evidence requirement by requirement, and docs/3.1/benchmarks.md the measurements.
+
+**Upgrading from 3.0.**
+- Specs, ledgers and the JSON formats are unchanged (spec `version = 1`, ledger format 1, `weftcheck.*/v1`).
+- A spec or saved connection whose `engine` does not match its server now fails at connect, with the right engine
+  in the hint. YugabyteDB used as `engine = "postgres"` must become `engine = "yugabytedb"`, and its source tables
+  need range-sharded primary keys (E122).
 
 ### Added
 
@@ -28,8 +38,9 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
   the engine to use, unless the server is the configured engine: `engine = "postgres"` on CockroachDB, or
   `engine = "cockroachdb"` on PostgreSQL, now fails at connect. CockroachDB's advisory locks do not exclude, so
   before this, two runs against a CockroachDB destination configured as `postgres` could both take the run lock.
-  YugabyteDB, Aurora PostgreSQL and forks whose banner names them (Redshift, Greenplum, Materialize, RisingWave,
-  QuestDB, CrateDB) are named and refused. A server whose identity signals contradict each other is refused as
+  YugabyteDB under `engine = "postgres"` is refused with `engine = "yugabytedb"` in the hint. Aurora PostgreSQL
+  and forks whose banner names them (Redshift, Greenplum, Materialize, RisingWave, QuestDB, CrateDB) are named and
+  refused. A server whose identity signals contradict each other is refused as
   ambiguous.
   - **Upgrading:** a spec or saved connection that named the wrong engine stops working, with the right engine in
     the hint. Nothing else changes.
