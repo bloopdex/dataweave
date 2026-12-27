@@ -128,8 +128,10 @@ Per-connector suites:
 - `weftcheck-cli/tests/yugabyte.rs` covers the same for YugabyteDB, and also:
   - a range-sharded source copied into hash-sharded destination tables;
   - a hash-sharded source refused (E122), and `engine = "postgres"` on YugabyteDB refused with nothing written;
-  - a SELECT-only role as the source;
-  - a destination without advisory locks (`yb_enable_advisory_locks = off`) refused.
+  - a SELECT-only role as the source.
+
+  The refusal of a server without advisory locks needs a server started with the flag off (it cannot be changed per
+  database), so it is lab evidence (docs/3.1/yugabytedb.md), not part of this suite.
 - `weftcheck-connectors/tests/identity.rs` checks that PostgreSQL and CockroachDB servers are each refused under the
   other's engine name (ADR-015).
 - `ci/bench/postgres-family.sh` (Linux, Docker) times copy and verification between PostgreSQL and YugabyteDB; it is
