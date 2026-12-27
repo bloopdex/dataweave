@@ -99,7 +99,8 @@ evidence, is in [docs/3.1/yugabytedb.md](../3.1/yugabytedb.md). The decisions:
   `REPEATABLE READ` with `DEFERRABLE`, which the documentation does not cover. In the lab, a non-deferrable
   serializable read hit a read restart under a concurrent writer, the deferrable modes did not, and the writer saw
   no errors in any mode. The cost is one clock-skew wait (about 0.5 s) per snapshot.
-- **Minimum version 2025.1**, from the version in `version()`. The run lock is an advisory lock; a destination where
-  `yb_enable_advisory_locks` is not `on` is refused at connect, with the flag in the hint.
+- **Minimum version 2025.1**, from the version in `version()`. The run lock is an advisory lock; a destination that refuses an advisory lock is
+  refused at connect, with the flag in the hint. The connector tries a lock rather than reading the setting
+  `yb_enable_advisory_locks`, which in the lab stayed `on` on a server started with the flag off.
 - **Evidence is one node.** Multi-node behaviour (leader moves, tablet splits, clock skew between nodes) is not
   tested and is listed as a limitation.

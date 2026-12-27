@@ -34,19 +34,24 @@ fn parse_key(s: &str) -> Result<Vec<String>> {
 impl PgDestination {
     pub fn connect(ep: &Endpoint) -> Result<Self> {
         let mut client = connect(ep, false)?;
-        // YugabyteDB: the run lock is an advisory lock, which the server refuses when its flag is off.
-        if ep.engine == weftcheck_core::model::Engine::Yugabyte {
-            let on: Option<String> = client
-                .query_one("SELECT current_setting('yb_enable_advisory_locks', true)", &[])
-                .map_err(|e| pg_error(e, &format!("destination {}", ep.describe())))?
-                .get(0);
-            if on.as_deref() != Some("on") {
-                return Err(Error::precondition(format!(
-                    "destination {}: advisory locks are disabled on this YugabyteDB server",
-                    ep.describe()
-                ))
-                .with_hint("the run lock needs them: start the server with ysql_yb_enable_advisory_locks=true"));
-            }
+        // YugabyteDB: the run lock is an advisory lock, which the server refuses when its flag is off. The setting
+        // yb_enable_advisory_locks does not follow the server flag (lab run 52034595229), so a lock is tried instead:
+        // a transaction-level one, released when this statement ends.
+        if ep.engine == weftcheck_core::model::Engine::Yugabyte
+            && let Err(e) = client.query_one(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended('weftcheck:probe', 0))",
+                &[],
+            )
+        {
+            let Some(db) = e.as_db_error() else {
+                return Err(pg_error(e, &format!("destination {}", ep.describe())));
+            };
+            return Err(Error::precondition(format!(
+                "destination {}: this YugabyteDB server refuses advisory locks ({})",
+                ep.describe(),
+                db.message()
+            ))
+            .with_hint("the run lock needs them: start the server with ysql_yb_enable_advisory_locks=true"));
         }
         Ok(PgDestination {
             client,

@@ -444,7 +444,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
              hash-sharded key scan the whole table, so it is refused (E122)",
             "evidence is from one node: multi-node clusters (distributed transactions across nodes, clock skew) are \
              not tested",
-            "the run lock is a session advisory lock: yb_enable_advisory_locks must be on (the default from 2025.1)",
+            "the run lock is a session advisory lock: the server flag ysql_yb_enable_advisory_locks must be on (the default from 2025.1)",
             "arrays, ranges, intervals, network, geometric and composite types are Opaque: usable only through text()",
         ],
     },
