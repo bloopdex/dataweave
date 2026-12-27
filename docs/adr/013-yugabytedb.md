@@ -85,3 +85,21 @@ instead of `planned`. The registration requirements above are unchanged.
 identifies YugabyteDB (`-YB-` in `version()` together with `yb_servers()`), and refuses `engine = "postgres"` on it.
 Until YugabyteDB is registered, the refusal names it and points to the candidate list. The 3.0 evaluation test,
 which ran the connector unchanged against YugabyteDB, now checks that refusal.
+
+**Amendment (3.1, registration).** Registered as the engine `yugabytedb`. Each requirement of point 3, with its
+evidence, is in [docs/3.1/yugabytedb.md](../3.1/yugabytedb.md). The decisions:
+- **Hash-sharded keys: refused on sources (E122), accepted on destinations.** A source is read by key range, both to
+  copy and to verify. On a hash key, each range read is a full scan and a sort: in the lab, 20 pages of 1,000 rows
+  from 200,000 took 1,925 ms on a hash key and 135 ms on a range key, and each hash page scanned half the table. A read in
+  hash order (`yb_hash_code`) could be linear, but it is not key order, which the resume point and the verification
+  merge both need; so the first option of point 3 applies: refuse, with `PRIMARY KEY (… ASC)` as the fix.
+  A source table without a primary key, or read by a `source_key` other than its primary key, is refused for the same reason. A destination is scanned once, sorted, so its sharding costs one
+  sort per verification.
+- **Snapshots: `SERIALIZABLE, READ ONLY, DEFERRABLE`**, the mode YugabyteDB documents for long reads, rather than
+  `REPEATABLE READ` with `DEFERRABLE`, which the documentation does not cover. In the lab, a non-deferrable
+  serializable read hit a read restart under a concurrent writer, the deferrable modes did not, and the writer saw
+  no errors in any mode. The cost is one clock-skew wait (about 0.5 s) per snapshot.
+- **Minimum version 2025.1**, from the version in `version()`. The run lock is an advisory lock; a destination where
+  `yb_enable_advisory_locks` is not `on` is refused at connect, with the flag in the hint.
+- **Evidence is one node.** Multi-node behaviour (leader moves, tablet splits, clock skew between nodes) is not
+  tested and is listed as a limitation.

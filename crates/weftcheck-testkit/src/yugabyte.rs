@@ -78,6 +78,10 @@ impl YbServer {
     }
 
     fn try_sql(&self, db: &str, sql: &str) -> Result<String, String> {
+        // Concurrent DDL from parallel tests fails on YugabyteDB (CI: "Keyspace … already exists" for distinct
+        // names), so setup statements run one at a time.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = Command::new("docker")
             .args(["exec", "-i", &self.container, "sh", "-c", ADMIN, "sh", db])
             .stdin(Stdio::piped())
