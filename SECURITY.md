@@ -15,8 +15,9 @@ when the fix is available.
 
 | Version | Supported |
 |---|---|
+| 3.x | yes |
 | 2.x | yes |
-| 1.x | no: upgrade to 2.x (the spec and ledger formats are unchanged) |
+| 1.x | no: upgrade to 3.x (the spec and ledger formats are unchanged) |
 
 ## Scope
 
