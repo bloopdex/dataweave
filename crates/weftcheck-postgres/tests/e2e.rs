@@ -467,6 +467,38 @@ fn only_one_run_at_a_time() {
     b.lock().unwrap();
 }
 
+/// weftcheck-server lets an Operator choose the schema and ledger schema names. Quotes, semicolons and comment
+/// markers in them stay inside one identifier: they cannot end the statement they are used in.
+#[test]
+fn schema_names_cannot_end_a_statement() {
+    let Some(mut env) = setup(1000) else { return };
+    let ledger = "w\"; DROP TABLE customers; --";
+    env.spec.destination.ledger_schema = ledger.into();
+    env.spec.source.schema = "s\"; DROP TABLE users; --".into();
+    let mut src = PgSource::connect(&env.spec.source).expect("source");
+    assert!(src.discover().expect("discover").tables.is_empty());
+    let mut dst = PgDestination::connect(&env.spec.destination).expect("destination");
+    dst.lock().expect("lock");
+    dst.ensure_ledger().expect("ledger");
+    assert!(dst.runs().expect("runs").is_empty());
+    drop((src, dst));
+    let named = format!(
+        "SELECT count(*) FROM pg_namespace WHERE nspname = '{}'",
+        ledger.replace('\'', "''")
+    );
+    assert_eq!(env.pg.scalar_i64("dst", &named), 1);
+    assert_eq!(
+        env.pg
+            .scalar_i64("dst", "SELECT count(*) FROM pg_tables WHERE tablename = 'customers'"),
+        1
+    );
+    assert_eq!(
+        env.pg
+            .scalar_i64("src", "SELECT count(*) FROM pg_tables WHERE tablename = 'users'"),
+        1
+    );
+}
+
 #[test]
 fn a_changed_spec_does_not_resume_an_incomplete_run() {
     let Some(env) = setup(400) else { return };

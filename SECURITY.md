@@ -16,8 +16,16 @@ when the fix is available.
 | Version | Supported |
 |---|---|
 | 3.x | yes |
-| 2.x | yes |
+| 2.x | yes: security fixes on the `release/2.0` branch (2.0.1 is the latest) |
 | 1.x | no: upgrade to 3.x (the spec and ledger formats are unchanged) |
+
+## Published advisories
+
+| Advisory | Affected | Fixed | Severity |
+|---|---|---|---|
+| [GHSA-c3c3-hqrr-vmj5](https://github.com/bloopdex/dataweave/security/advisories/GHSA-c3c3-hqrr-vmj5): an Operator could make `weftcheck-server` send one of its environment variables as a database password | 2.0.0 | 2.0.1, 3.0.0 | Medium (CVSS 3.1 6.5) |
+
+The investigation is in [docs/security/2.0-body-composition.md](docs/security/2.0-body-composition.md).
 
 ## Scope
 

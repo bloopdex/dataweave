@@ -6,6 +6,13 @@ All notable changes are recorded here. Versions follow semantic versioning. The 
 - the ledger format version;
 - the JSON formats (`weftcheck.plan/v1`, `weftcheck.verification/v1`, event lines).
 
+## Unreleased
+
+### Changed
+
+- Tests: schema and ledger schema names holding quotes, semicolons and comment markers stay one identifier against a
+  real PostgreSQL (`schema_names_cannot_end_a_statement`, the same test as in 2.0.1).
+
 ## 3.1.0 — 2026-12-27
 
 Weftcheck 3.1 makes the PostgreSQL connector identify every server before using it (ADR-015), and adds YugabyteDB
@@ -184,8 +191,9 @@ evaluated and are refused with the reason (docs/3.0/ecosystem-research.md).
   connection, so an operator could point a migration at another host, with a server environment variable as
   the password, or at any SQLite file the server can read. A body must now parse on its own before it is
   composed; otherwise it gets the located syntax error (E001). The reproduction uses a Redis keyspace prefix
-  (new in 3.0); 2.0.0 has the same body check, but whether a 2.0 connection field can close the string was not
-  verified.
+  (new in 3.0). When 3.0.0 was released, whether 2.0.0 was affected had not been verified. It was later confirmed,
+  with a narrower impact, and fixed in 2.0.1 (see 2.0.1 below and
+  [GHSA-c3c3-hqrr-vmj5](https://github.com/bloopdex/dataweave/security/advisories/GHSA-c3c3-hqrr-vmj5)).
 - MongoDB: the check that every `_id` has one BSON type was cached from the copy. A document with an `_id` of
   another type, inserted after it, was outside every range verification read, and `weftcheck run` reported
   "passed". The check now runs inside each verification snapshot.
@@ -202,6 +210,22 @@ evaluated and are refused with the reason (docs/3.0/ecosystem-research.md).
   official Rust SDK exists, without transactions); the cloud warehouses `need research`.
 - The server validates connections from the engine descriptors, and the dashboard reads engine names, URL
   examples and the ledger option from `/api/v1/connectors` instead of a list of its own.
+
+## 2.0.1 — 2026-12-27
+
+Security release for the 2.0 line, from the `release/2.0` branch.
+
+### Security
+
+- **weftcheck-server: a migration body cannot add keys to its source endpoint.** A body that is not valid TOML on its
+  own is now refused with its located syntax error (E001) before the connection sections are appended. Before, an
+  Operator could save a source connection whose `schema` or `ledger_schema` held a TOML string delimiter, together
+  with a body that left a string open in its own `[source]` table. The server then used the body's `password_env`
+  and sent that server environment variable's value as the password to the saved host. The host, user, database
+  and engine could not be changed. Medium, CVSS 3.1 6.5:
+  [GHSA-c3c3-hqrr-vmj5](https://github.com/bloopdex/dataweave/security/advisories/GHSA-c3c3-hqrr-vmj5),
+  [docs/security/2.0-body-composition.md](docs/security/2.0-body-composition.md). The same fix is in 3.0.0.
+- 2.0.x releases no longer take the Latest GitHub release or the `latest` image tag.
 
 ## 2.0.0 — 2026-12-26
 
