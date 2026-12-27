@@ -423,7 +423,7 @@ pub static DESCRIPTORS: &[Descriptor] = &[
         auth: &[Auth::Password],
         capabilities: Capabilities {
             snapshot: Snapshot::Bounded(
-                "a repeatable-read, read-only, deferrable transaction, valid while the server keeps its history \
+                "a serializable, read-only, deferrable transaction, valid while the server keeps its history \
                  (timestamp_history_retention_interval_sec, 15 minutes by default)",
             ),
             ..SQL_SERVER_CAPS

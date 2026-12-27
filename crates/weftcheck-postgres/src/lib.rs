@@ -88,12 +88,12 @@ fn pg_error(e: postgres::Error, context: &str) -> Error {
     Error::connection(format!("{context}: {msg}"))
 }
 
-/// The statement that starts a snapshot read. YugabyteDB: `DEFERRABLE` waits out the clock-skew window once (about
-/// 500 ms) so the transaction never needs a read restart (SQLSTATE 40001) partway, which a long snapshot under
-/// concurrent writes could otherwise hit (ADR-013).
+/// The statement that starts a snapshot read. YugabyteDB: a serializable, read-only, deferrable transaction waits out
+/// the clock-skew window once (about 500 ms) and then never needs a read restart (SQLSTATE 40001) partway; it is the
+/// mode YugabyteDB documents for long reads, and in the lab it did not disturb a concurrent writer (docs/3.1/yugabytedb.md).
 pub(crate) fn snapshot_sql(engine: weftcheck_core::model::Engine) -> &'static str {
     if engine == weftcheck_core::model::Engine::Yugabyte {
-        "START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY, DEFERRABLE"
+        "START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY, DEFERRABLE"
     } else {
         "START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
     }
