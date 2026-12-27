@@ -17,6 +17,8 @@ docs/3.1/yugabytedb.md gives the evidence requirement by requirement, and docs/3
 - A spec or saved connection whose `engine` does not match its server now fails at connect, with the right engine
   in the hint. YugabyteDB used as `engine = "postgres"` must become `engine = "yugabytedb"`, and its source tables
   need range-sharded primary keys (E122).
+- A run whose destination reconnects now takes its run lock again, and stops if another process took it meanwhile
+  (see Fixed).
 
 ### Added
 
