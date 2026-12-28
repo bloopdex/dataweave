@@ -43,7 +43,7 @@ jobs:
         run: |
           awk -v v="$VERSION" '$0 ~ "^## " v "( |$)" {p=1; next} p && /^## / {exit} p' CHANGELOG.md > notes.md
           test -s notes.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: notes, path: notes.md }
 
   ci:
@@ -59,7 +59,7 @@ jobs:
         with: { node-version: "24", cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci && npm run build
         working-directory: web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: web-dist, path: web/dist }
 
   build:
@@ -85,7 +85,7 @@ jobs:
           cp -r web-dist/. "$name/web/"
           cp LICENSE README.md CHANGELOG.md "$name/"
           if [ "${{ matrix.ext }}" = .exe ]; then 7z a -bd "$name.zip" "$name" >/dev/null; else tar czf "$name.tar.gz" "$name"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: archive-${{ matrix.target }}
           path: weftcheck-*.*z*
@@ -103,7 +103,7 @@ jobs:
         run: |
           sha256sum weftcheck-* > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: release, path: dist }
 
   github-release:
