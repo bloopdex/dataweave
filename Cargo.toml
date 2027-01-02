@@ -47,7 +47,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 # Synchronous API over rustls (ring is installed as the process default), Mozilla roots unless ca_file is given.
 redis = { version = "1.8", default-features = false, features = ["tls-rustls", "tls-rustls-insecure", "tls-rustls-webpki-roots"] }
-base64 = "0.22"
+base64 = "0.23"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
