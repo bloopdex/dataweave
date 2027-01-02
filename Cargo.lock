@@ -3504,7 +3504,7 @@ dependencies = [
 name = "weftcheck-redis"
 version = "3.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bigdecimal",
  "redis",
  "rustls",
